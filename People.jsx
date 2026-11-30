@@ -37,10 +37,12 @@ export default function People({ data, people }) {
     // Clubs set up before the heat sheet, and swimmers clubs registered themselves.
     const blank = (code) => ({ code, names: new Set(), withPhoto: new Set(), reg: [], swims: 0 })
     clubs.forEach((c) => { if (!m[c.code]) m[c.code] = blank(c.code) })
-    swimmers.forEach((sw) => { if (sw.club) { const c = (m[sw.club] = m[sw.club] || blank(sw.club)); c.reg = c.reg || []; c.reg.push(sw) } })
+    // Swimmers marked "not in competition" stay in the database but are not counted.
+    swimmers.forEach((sw) => { if (sw.club) { const c = (m[sw.club] = m[sw.club] || blank(sw.club)); c.reg = c.reg || []; c.out = c.out || 0; if (sw.competing === false) c.out++; else c.reg.push(sw) } })
     Object.values(m).forEach((c) => {
       // Before the heat sheet: count the club's own registrations.
       c.reg = c.reg || []
+      c.out = c.out || 0
       c.total = c.names.size || c.reg.length
       // Individual entries: swims on the heat sheet, or the events imported from the club's entries PDF.
       c.entries = c.names.size ? c.swims : c.reg.reduce((n, x) => n + (Array.isArray(x.entries) ? x.entries.length : 0), 0)
@@ -83,13 +85,13 @@ export default function People({ data, people }) {
     })), [apps, view, urls, posGroup, groupColor, posByName])
   const swimmerRows = useMemo(() => swimmers.map((s) => ({
     kind: 'swimmer', id: s.id, raw: s, name: s.full_name, photo_path: s.photo_path, photoUrl: urls[s.photo_path] || null,
-    role: 'Athlete', sub: [clubName[s.club] || s.club, s.birth_year].filter(Boolean).join(' · '), color: ATHLETE_COLOR, marketing: s.marketing_consent, pass: 'swimmer', qr: `${window.location.origin}/s/${s.id}`
+    role: 'Athlete', sub: [clubName[s.club] || s.club, s.birth_year].filter(Boolean).join(' · '), color: ATHLETE_COLOR, marketing: s.marketing_consent, out: s.competing === false, pass: 'swimmer', qr: `${window.location.origin}/s/${s.id}`
   })), [swimmers, urls, clubName])
 
   const rows = (view === 'swimmers' ? swimmerRows : view === 'clubs' || view === 'passes' ? [] : staffRows)
     .filter((r) => view !== 'swimmers' || !clubFilter || r.raw.club === clubFilter)
     .filter((r) => !q.trim() || `${r.name} ${r.role} ${r.sub}`.toLowerCase().includes(q.trim().toLowerCase()))
-    .sort((a, b) => a.name.localeCompare(b.name))
+    .sort((a, b) => (a.out ? 1 : 0) - (b.out ? 1 : 0) || a.name.localeCompare(b.name))
   const chosen = rows.filter((r) => sel.has(r.id))
   const missing = rows.filter((r) => !r.photo_path).length
 
@@ -144,7 +146,7 @@ export default function People({ data, people }) {
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end', gap: 16, flexWrap: 'wrap' }}>
         <div className="section-head">
           <h2>People &amp; photos</h2>
-          <p className="muted small" style={{ margin: '4px 0 0' }}>{apps.filter((a) => a.status === 'approved').length} approved staff · {swimmers.length} registered swimmers · photos are private to organizers</p>
+          <p className="muted small" style={{ margin: '4px 0 0' }}>{apps.filter((a) => a.status === 'approved').length} approved staff · {swimmers.filter((s) => s.competing !== false).length} swimmers in the competition{swimmers.some((s) => s.competing === false) ? ` (${swimmers.filter((s) => s.competing === false).length} kept but not counted)` : ''} · photos are private to organizers</p>
         </div>
         <div className="actions">
           <button className="btn sm" onClick={() => copy('/swimmer', 'swimmer')}>{copied === 'swimmer' ? 'Link copied' : 'Copy swimmer registration link'}</button>
@@ -428,7 +430,7 @@ function ClubsTable({ clubStats, clubs, meet, reload, busy, onBadges }) {
                     {row?.coach_name ? <div className="small muted" style={{ marginTop: 4 }}>{row.coach_name} · {String(row.coach_mobile || '').startsWith('+') ? row.coach_mobile : `+974 ${row.coach_mobile}`}{row.coach_email ? ` · ${row.coach_email}` : ''}</div>
                       : row && c.total > 0 ? <div className="small muted" style={{ marginTop: 4 }}>Registered from entries · coach has not opened the club page yet</div> : null}
                   </td>
-                  <td className="num">{c.total}{!c.names.size && c.total ? <div className="small muted">registered</div> : null}{c.male + c.female > 0 && <div className="small muted" style={{ whiteSpace: 'nowrap' }}>{c.male} M · {c.female} F</div>}</td>
+                  <td className="num">{c.total}{!c.names.size && c.total ? <div className="small muted">registered</div> : null}{c.male + c.female > 0 && <div className="small muted" style={{ whiteSpace: 'nowrap' }}>{c.male} M · {c.female} F</div>}{c.out > 0 && <div className="small muted" style={{ whiteSpace: 'nowrap' }}>+{c.out} not counted</div>}</td>
                   <td className="num">{c.entries || '—'}</td>
                   <td style={{ minWidth: 120 }}>
                     <div className="small" style={{ fontWeight: 700 }}>{c.photos} / {c.total}</div>
@@ -449,13 +451,13 @@ function ClubsTable({ clubStats, clubs, meet, reload, busy, onBadges }) {
             })}
           </tbody>
           {clubStats.length > 0 && (() => {
-            const t = clubStats.reduce((a, c) => ({ swimmers: a.swimmers + c.total, entries: a.entries + (c.entries || 0), photos: a.photos + c.photos, male: a.male + c.male, female: a.female + c.female }), { swimmers: 0, entries: 0, photos: 0, male: 0, female: 0 })
+            const t = clubStats.reduce((a, c) => ({ swimmers: a.swimmers + c.total, entries: a.entries + (c.entries || 0), photos: a.photos + c.photos, male: a.male + c.male, female: a.female + c.female, out: a.out + (c.out || 0) }), { swimmers: 0, entries: 0, photos: 0, male: 0, female: 0, out: 0 })
             const pct = t.swimmers ? Math.round((t.photos / t.swimmers) * 100) : 0
             return (
               <tfoot>
                 <tr style={{ fontWeight: 800, borderTop: '2px solid var(--navy)', background: 'var(--soft-2)' }}>
                   <td colSpan={3}>Total · {clubStats.length} {clubStats.length === 1 ? 'club' : 'clubs'}</td>
-                  <td className="num">{t.swimmers}<div className="small" style={{ whiteSpace: 'nowrap', fontWeight: 700 }}>{t.male} male · {t.female} female</div>{t.swimmers - t.male - t.female > 0 && <div className="small muted" style={{ whiteSpace: 'nowrap' }}>{t.swimmers - t.male - t.female} not set</div>}</td>
+                  <td className="num">{t.swimmers}<div className="small" style={{ whiteSpace: 'nowrap', fontWeight: 700 }}>{t.male} male · {t.female} female</div>{t.swimmers - t.male - t.female > 0 && <div className="small muted" style={{ whiteSpace: 'nowrap' }}>{t.swimmers - t.male - t.female} not set</div>}{t.out > 0 && <div className="small muted" style={{ whiteSpace: 'nowrap' }}>+{t.out} kept, not counted</div>}</td>
                   <td className="num">{t.entries}</td>
                   <td style={{ minWidth: 120 }}>
                     <div className="small" style={{ fontWeight: 800 }}>{t.photos} / {t.swimmers}</div>
@@ -506,6 +508,11 @@ function PersonCard({ r, selected, onToggle, data, people, matched, entryNames }
     if (error) return setErr(error.message)
     setLinking(false); people.reload()
   }
+  async function toggleCompeting() {
+    const { error } = await supabase.from('vc_swimmers').update({ competing: !!r.out }).eq('id', r.id)
+    if (error) return setErr(error.message)
+    people.reload()
+  }
   async function removeSwimmer() {
     if (!window.confirm(`Delete ${r.name} and their photo from the database?`)) return
     const { error } = await supabase.from('vc_swimmers').delete().eq('id', r.id)
@@ -515,7 +522,7 @@ function PersonCard({ r, selected, onToggle, data, people, matched, entryNames }
   }
 
   return (
-    <div style={{ border: `1.5px solid ${selected ? '#1f23c9' : 'var(--line)'}`, borderRadius: 14, padding: 12, display: 'flex', gap: 12, background: selected ? '#f5f6ff' : '#fff' }}>
+    <div style={{ border: `1.5px solid ${selected ? '#1f23c9' : 'var(--line)'}`, borderRadius: 14, padding: 12, display: 'flex', gap: 12, background: selected ? '#f5f6ff' : r.out ? '#f6f6f8' : '#fff', opacity: r.out ? 0.75 : 1 }}>
       <button type="button" onClick={() => fileRef.current?.click()} disabled={busy} title={r.photo_path ? 'Replace photo' : 'Upload photo'} style={{ border: 0, padding: 0, background: 'none', cursor: 'pointer', position: 'relative', alignSelf: 'flex-start' }}>
         <Avatar src={r.photoUrl} name={r.name} size={72} radius={10} />
         <span style={{ position: 'absolute', left: 0, right: 0, bottom: 0, fontSize: 10.5, fontWeight: 700, color: '#fff', background: 'rgba(18,18,54,.7)', borderRadius: '0 0 10px 10px', padding: '2px 0', textAlign: 'center' }}>{busy ? '…' : r.photo_path ? 'Replace' : 'Upload'}</span>
@@ -533,6 +540,7 @@ function PersonCard({ r, selected, onToggle, data, people, matched, entryNames }
         </div>
         {r.sub && <div className="small muted">{r.sub}</div>}
         <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 2 }}>
+          {r.kind === 'swimmer' && <button className="chip" onClick={toggleCompeting} title="Click to change" style={{ border: 0, cursor: 'pointer', background: r.out ? '#fdecec' : '#e8f0ff', color: r.out ? '#b42318' : '#1f23c9' }}>{r.out ? 'Not in competition' : 'In competition'}</button>}
           <button className="chip" onClick={toggleMarketing} title="Click to change" style={{ border: 0, cursor: 'pointer', background: r.marketing ? '#e5f5ee' : '#f1f2f6', color: r.marketing ? '#0e7c66' : '#4a4f6e' }}>{r.marketing ? 'Marketing: yes' : 'Marketing: no'}</button>
           {matched && (matched.length
             ? <span className="chip ok">On heat sheet: {matched.length} swim{matched.length === 1 ? '' : 's'}</span>
