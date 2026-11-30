@@ -59,12 +59,18 @@ export function usePeople(apps = [], meetId = null) {
   const cache = useRef({})
 
   const load = useCallback(async () => {
-    let q = supabase.from('vc_swimmers').select('*').order('full_name')
-    if (meetId) q = q.eq('meet_id', meetId)
-    const { data, error: e } = await q
-    if (e) { setError(e.message); return }
+    // The database returns at most 1000 rows per request, so read in pages.
+    const all = []
+    for (let from = 0; ; from += 1000) {
+      let q = supabase.from('vc_swimmers').select('*').order('full_name').order('id').range(from, from + 999)
+      if (meetId) q = q.eq('meet_id', meetId)
+      const { data, error: e } = await q
+      if (e) { setError(e.message); return }
+      all.push(...(data || []))
+      if (!data || data.length < 1000) break
+    }
     setError(null)
-    setSwimmers(data || [])
+    setSwimmers(all)
   }, [meetId])
 
   useEffect(() => {
