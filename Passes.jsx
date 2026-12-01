@@ -16,11 +16,14 @@ export default function Passes({ data, people, passDesigns }) {
   const [busy, setBusy] = useState('')
   const [note, setNote] = useState('')
   const [holderUrls, setHolderUrls] = useState({})
+  const [clubNames, setClubNames] = useState({})
 
   const loadHolders = useCallback(async () => {
     if (!meet) return
     const { data: h } = await supabase.from('vc_pass_holders').select('*').eq('meet_id', meet.id).order('full_name')
     setHolders(h || [])
+    const { data: cl } = await supabase.from('vc_clubs').select('code,full_name').eq('meet_id', meet.id)
+    setClubNames(Object.fromEntries((cl || []).map((c) => [c.code, c.full_name || c.code])))
     const paths = (h || []).map((x) => x.photo_path).filter(Boolean)
     if (paths.length) {
       const { data: s } = await supabase.storage.from('vc-photos').createSignedUrls(paths, 60 * 60 * 6)
@@ -38,11 +41,11 @@ export default function Passes({ data, people, passDesigns }) {
       m[kind]?.push({ key: `a-${a.id}`, id: a.id, name: a.full_name, role: a.position, sub: '', photoUrl: urls[a.photo_path] || null, hasPhoto: !!a.photo_path, pass: kind, source: 'staff' })
     })
     holders.forEach((h) => {
-      m[h.category]?.push({ key: `h-${h.id}`, id: h.id, name: h.full_name || '', role: h.role || '', sub: h.organization || '', photoUrl: holderUrls[h.photo_path] || null, hasPhoto: !!h.photo_path, pass: h.category, source: 'added', raw: h })
+      m[h.category]?.push({ key: `h-${h.id}`, id: h.id, name: h.full_name || '', role: h.role || '', sub: h.organization || '', club: (h.club_code && clubNames[h.club_code]) || h.organization || '', photoUrl: holderUrls[h.photo_path] || null, hasPhoto: !!h.photo_path, pass: h.category, source: 'added', raw: h })
     })
     Object.values(m).forEach((l) => l.sort((a, b) => a.name.localeCompare(b.name)))
     return m
-  }, [apps, holders, posByName, urls, holderUrls])
+  }, [apps, holders, posByName, urls, holderUrls, clubNames])
 
   async function print(kinds) {
     // Never fall back to the plain badge for these passes: the marketing artwork is required.

@@ -85,7 +85,7 @@ export default function People({ data, people }) {
     })), [apps, view, urls, posGroup, groupColor, posByName])
   const swimmerRows = useMemo(() => swimmers.map((s) => ({
     kind: 'swimmer', id: s.id, raw: s, name: s.full_name, photo_path: s.photo_path, photoUrl: urls[s.photo_path] || null,
-    role: 'Athlete', sub: [clubName[s.club] || s.club, s.birth_year].filter(Boolean).join(' · '), color: ATHLETE_COLOR, marketing: s.marketing_consent, out: s.competing === false, pass: 'swimmer', qr: `${window.location.origin}/s/${s.id}`
+    role: 'Athlete', sub: [clubName[s.club] || s.club, s.birth_year].filter(Boolean).join(' · '), color: ATHLETE_COLOR, marketing: s.marketing_consent, out: s.competing === false, club: clubName[s.club] || s.club || '', pass: 'swimmer', qr: `${window.location.origin}/s/${s.id}`
   })), [swimmers, urls, clubName])
 
   const rows = (view === 'swimmers' ? swimmerRows : view === 'clubs' || view === 'passes' ? [] : staffRows)
@@ -184,7 +184,7 @@ export default function People({ data, people }) {
             onBadges={(c) => printBadges((c.names.size
               ? [...c.names].sort().map((n) => ({ name: n, photoUrl: people.photoForEntry({ swimmer_name: n }), sid: (c.reg.find((r) => (r.entry_name || r.full_name || '').toLowerCase().trim() === n.toLowerCase().trim()) || people.swimmerFor(n))?.id }))
               : c.reg.map((x) => ({ name: x.full_name, photoUrl: urls[x.photo_path] || null, sid: x.id })).sort((a, b) => a.name.localeCompare(b.name))
-            ).map(({ sid, ...x }) => ({ ...x, qr: sid ? `${window.location.origin}/s/${sid}` : null, role: 'Athlete', sub: clubName[c.code] || c.code, color: ATHLETE_COLOR, id: null, pass: 'swimmer' })), `club-${c.code}`)} />
+            ).map(({ sid, ...x }) => ({ ...x, qr: sid ? `${window.location.origin}/s/${sid}` : null, role: 'Athlete', sub: clubName[c.code] || c.code, club: clubName[c.code] || c.code, color: ATHLETE_COLOR, id: null, pass: 'swimmer' })), `club-${c.code}`)} />
         ) : <>
         <div className="small muted">
           {chosen.length ? `${chosen.length} selected — only these will be printed. ` : 'Tick people to print only some badges. '}

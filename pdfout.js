@@ -264,6 +264,35 @@ function vicName(name, t, top, h) {
 }
 const VIC_SLOT_W = 37.5
 
+// Club name under the swimmer's / coach's name, in the frame's blue: one line, or two
+// smaller lines for long names. Positions in mm on the card.
+const VIC_CLUB = { top: 102.6, h: 6.6, one: { size: 2.7, base: 106.3 }, two: { size: 2.3, base1: 105.2, base2: 108.0 } }
+function vicClub(club) {
+  const w = Math.round(VIC_SLOT_W * PX), hh = Math.round(VIC_CLUB.h * PX)
+  const c = document.createElement('canvas'); c.width = w; c.height = hh
+  const ctx = c.getContext('2d')
+  ctx.fillStyle = '#5B8DFF'; ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic'
+  const text = String(club || '').replace(/\s+/g, ' ').trim().toUpperCase()
+  const font = (mm) => { ctx.font = `500 ${mm * PX}px ${VIC_FONT}` }
+  const y = (mm) => (mm - VIC_CLUB.top) * PX
+  font(VIC_CLUB.one.size)
+  if (ctx.measureText(text).width <= w) { ctx.fillText(text, 0, y(VIC_CLUB.one.base)); return c.toDataURL('image/png') }
+  // Two lines: split at the word that balances them best, then shrink if still too wide.
+  const words = text.split(' ')
+  let best = [text, '']
+  font(VIC_CLUB.two.size)
+  for (let i = 1; i < words.length; i++) {
+    const a = words.slice(0, i).join(' '), b = words.slice(i).join(' ')
+    const m = Math.max(ctx.measureText(a).width, ctx.measureText(b).width)
+    if (!best[1] || m < Math.max(ctx.measureText(best[0]).width, ctx.measureText(best[1]).width)) best = [a, b]
+  }
+  let size = VIC_CLUB.two.size
+  while (Math.max(...best.map((l) => ctx.measureText(l).width)) > w && size > 1.5) { size -= 0.05; font(size) }
+  ctx.fillText(best[0], 0, y(VIC_CLUB.two.base1))
+  if (best[1]) ctx.fillText(best[1], 0, y(VIC_CLUB.two.base2))
+  return c.toDataURL('image/png')
+}
+
 // people: [{ name, photoUrl, role, sub, color, id, pass }]
 // designs: { coach: { front, back }, ... } signed URLs of the pass artwork (optional).
 // Holders whose pass has artwork are printed on it; others get the plain Vortex badge.
@@ -362,6 +391,9 @@ export async function badgesPdf({ people, meet, designs = {}, backs = false, onP
       const top = t.base1 - t.size * 1.05
       const h = t.base2 + t.size * 0.35 - top
       doc.addImage(vicName(p.name, t, top, h), 'PNG', x + VIC_SLOT.textX, y + top, VIC_SLOT.textMaxW, h, undefined, 'FAST')
+    }
+    if (p.club && (p.pass === 'swimmer' || p.pass === 'coach')) {
+      doc.addImage(vicClub(p.club), 'PNG', x + VIC_SLOT.textX, y + VIC_CLUB.top, VIC_SLOT.textMaxW, VIC_CLUB.h, undefined, 'FAST')
     }
   }
 
