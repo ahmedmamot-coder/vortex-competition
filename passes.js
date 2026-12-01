@@ -11,7 +11,7 @@ export const PASS_TYPES = [
   { id: 'judge', label: 'Judges', one: 'Judge', photo: true, vic: true, accent: '#6F8CFF' },
   { id: 'officials', label: 'Officials', one: 'Official', photo: true, vic: true, accent: '#6F8CFF' },
   { id: 'media', label: 'Media', one: 'Media', photo: true, vic: true, accent: '#6F8CFF' },
-  { id: 'organizer', label: 'Organizers', one: 'Organizer', photo: false, accent: '#6F8CFF' },
+  { id: 'organizer', label: 'Organizers', one: 'Organizer', photo: true, vic: true, accent: '#6F8CFF' },
   { id: 'officialplain', label: 'Official (no name)', one: 'Official', photo: false, accent: '#6F8CFF' },
   { id: 'mediaplain', label: 'Media (no name)', one: 'Media', photo: false, accent: '#6F8CFF' },
   { id: 'swimmer', label: 'Swimmers', one: 'Swimmer', photo: true, vic: true, accent: '#6F8CFF' }

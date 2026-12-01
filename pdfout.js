@@ -201,6 +201,56 @@ function tagText(name, club) {
   return c.toDataURL('image/png')
 }
 
+// Organizer pass with photo: the Officials design (photo frame and name), with its
+// "OFFICIALS PASS" title replaced by the "ORGANIZER PASS" title from the Organizer design.
+// Both designs share the same background, so the old title is erased with the other
+// design's pixels. Positions in mm on the 105 x 148.5 mm card.
+async function organizerPhotoFront(officialsUrl, organizerUrl) {
+  const [oi, gi] = await Promise.all([officialsUrl, organizerUrl].map(async (u) => loadImage(await urlToDataUrl(u, 1240))))
+  if (!oi || !gi) return urlToDataUrl(organizerUrl, 1240)
+  const W = 1240, H = Math.round(W * 148.5 / 105), mm = W / 105
+  const grab = (img) => { const c = document.createElement('canvas'); c.width = W; c.height = H; const x = c.getContext('2d'); x.drawImage(img, 0, 0, W, H); return x.getImageData(0, 0, W, H) }
+  const O = grab(oi), G = grab(gi)
+  const y0 = Math.round(52 * mm), y1 = Math.round(76 * mm)
+  // Text pixels: light and not blue (the background pattern is blue), grown by 2 px.
+  const isText = (d, i) => (d[i] + d[i + 1] + d[i + 2]) / 3 > 30 && d[i + 2] - d[i] < 30
+  const grow = (src) => {
+    const m = new Uint8Array(W * (y1 - y0))
+    for (let y = y0; y < y1; y++) for (let x = 0; x < W; x++) if (isText(src.data, (y * W + x) * 4)) {
+      for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) {
+        const yy = y + dy - y0, xx = x + dx
+        if (yy >= 0 && yy < y1 - y0 && xx >= 0 && xx < W) m[yy * W + xx] = 1
+      }
+    }
+    return m
+  }
+  const mo = grow(O), mg = grow(G)
+  for (let y = y0; y < y1; y++) for (let x = 0; x < W; x++) {
+    const k = (y - y0) * W + x, i = (y * W + x) * 4
+    if (!mo[k]) continue
+    for (let c = 0; c < 3; c++) O.data[i + c] = mg[k] ? 0 : G.data[i + c]
+  }
+  const c = document.createElement('canvas'); c.width = W; c.height = H
+  const ctx = c.getContext('2d')
+  ctx.putImageData(O, 0, 0)
+  // The organizer title (its white letters only), scaled into the officials title area.
+  const t0 = 76.3 * mm, t1 = 98.6 * mm, x0 = 6 * mm, x1 = 99 * mm
+  const k = (73.6 - 54.9) / (98.6 - 76.3)
+  const tw = Math.round((x1 - x0) * k), th = Math.round((t1 - t0) * k)
+  const t = document.createElement('canvas'); t.width = tw; t.height = th
+  const tx = t.getContext('2d')
+  tx.drawImage(gi, x0 * gi.naturalWidth / W, t0 * gi.naturalHeight / H, (x1 - x0) * gi.naturalWidth / W, (t1 - t0) * gi.naturalHeight / H, 0, 0, tw, th)
+  const td = tx.getImageData(0, 0, tw, th)
+  for (let i = 0; i < td.data.length; i += 4) {
+    const l = (td.data[i] + td.data[i + 1] + td.data[i + 2]) / 3
+    td.data[i + 3] = Math.max(0, Math.min(255, (l - 110) / 120 * 255))
+    td.data[i] = td.data[i + 1] = td.data[i + 2] = 255
+  }
+  tx.putImageData(td, 0, 0)
+  ctx.drawImage(t, Math.round((W - tw) / 2), Math.round(54.9 * mm))
+  return c.toDataURL('image/jpeg', 0.92)
+}
+
 // ---- VIC26 Short Course passes ----
 let vicFontReady
 function loadVicFont() {
@@ -336,7 +386,10 @@ export async function badgesPdf({ people, meet, designs = {}, backs = false, onP
   // Officials passes say only "Official" — not the person's position (Referee, Timekeeper…).
   people = people.map((p) => (p.pass === 'officials' ? { ...p, role: 'Official', sub: '' } : p))
   const { jsPDF } = await loadJsPDF()
-  const { PASS, PHOTO_SLOT, LAYOUT, photoTemplate, VIC_SLOT } = await import('./passes.js')
+  const { PASS: PASS0, PHOTO_SLOT, LAYOUT, photoTemplate, VIC_SLOT } = await import('./passes.js')
+  // The Organizer pass carries a photo only when the Officials design (photo frame) is uploaded.
+  const orgPhoto = !!designs.officials?.front
+  const PASS = { ...PASS0, organizer: { ...PASS0.organizer, photo: orgPhoto, vic: orgPhoto } }
   const doc = new jsPDF({ unit: 'mm', format: 'a4' })
   const logo = await logoPng()
   const sponsor = meet?.sponsor_banner || null
@@ -349,7 +402,8 @@ export async function badgesPdf({ people, meet, designs = {}, backs = false, onP
     const d = designs[kind]
     art[kind] = {
       // The swimmer bag tag is printed exactly as designed (photo goes in its circle).
-      front: PASS[kind]?.vic ? await urlToDataUrl(d.front, 1240) : kind === 'swimmer' ? await urlToDataUrl(d.front, 1400) : PASS[kind]?.photo ? await photoTemplate(d.front) : await urlToDataUrl(d.front, 1240),
+      front: kind === 'organizer' && designs.officials?.front ? await organizerPhotoFront(designs.officials.front, d.front)
+        : PASS[kind]?.vic ? await urlToDataUrl(d.front, 1240) : kind === 'swimmer' ? await urlToDataUrl(d.front, 1400) : PASS[kind]?.photo ? await photoTemplate(d.front) : await urlToDataUrl(d.front, 1240),
       back: d.back ? await urlToDataUrl(d.back, 1240) : null
     }
   }
