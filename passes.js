@@ -8,14 +8,17 @@ export const PASS_TYPES = [
   { id: 'vvip', label: 'VVIP', photo: false, accent: '#F2A541' },
   { id: 'vip', label: 'VIP', photo: false, accent: '#F2A541' },
   { id: 'coach', label: 'Coaches', one: 'Coach', photo: true, vic: true, accent: '#6F8CFF' },
-  { id: 'media', label: 'Media', photo: false, accent: '#6F8CFF' },
+  { id: 'judge', label: 'Judges', one: 'Judge', photo: true, vic: true, accent: '#6F8CFF' },
+  { id: 'officials', label: 'Officials', one: 'Official', photo: true, vic: true, accent: '#6F8CFF' },
+  { id: 'media', label: 'Media', one: 'Media', photo: true, vic: true, accent: '#6F8CFF' },
   { id: 'organizer', label: 'Organizers', one: 'Organizer', photo: false, accent: '#6F8CFF' },
-  { id: 'officials', label: 'Officials (judges)', one: 'Official', photo: false, accent: '#6F8CFF' },
+  { id: 'officialplain', label: 'Official (no name)', one: 'Official', photo: false, accent: '#6F8CFF' },
+  { id: 'mediaplain', label: 'Media (no name)', one: 'Media', photo: false, accent: '#6F8CFF' },
   { id: 'swimmer', label: 'Swimmers', one: 'Swimmer', photo: true, vic: true, accent: '#6F8CFF' }
 ]
 export const PASS = Object.fromEntries(PASS_TYPES.map((p) => [p.id, p]))
 
-// VIC26 Short Course Swimmer and Coach passes (uploaded under Pass designs; the back
+// VIC26 Short Course photo passes (Swimmer, Coach, Judge, Officials, Media) (uploaded under Pass designs; the back
 // carries the printed QR code). Measured on the design (mm on the 105 x 148.5 mm card): the square photo frame and
 // the two name lines (first name, then last name) in Funnel Display Medium, white, capitals.
 export const VIC_SLOT = {
@@ -28,20 +31,26 @@ export const VIC_SLOT = {
 // Staff positions get a pass by their group unless an organizer picks another one.
 export function passForPosition(pos) {
   if (pos?.pass_type) return pos.pass_type
+  if (/judge/i.test(pos?.name || '')) return 'judge'
+  if (/media|photo|video|press/i.test(pos?.name || '')) return 'media'
   return /judge|official|referee/i.test(pos?.group_name || '') ? 'officials' : 'organizer'
 }
 
 // Which pass a design page is, from the words printed on it. Pages with no
 // text (outlined artwork such as the schedule) are back sides.
 export function detectPage(text) {
-  const t = String(text || '').toUpperCase().replace(/[^A-Z]/g, '')
-  if (!t) return 'back'
+  // Every page carries the sponsor label "Official Technical Partner": ignore it.
+  const t = String(text || '').toUpperCase().replace(/[^A-Z]/g, '').replace(/OFFICIALTECHNICALPARTNER/g, '')
+  if (!t || /^(MAINSPONSOR|SPONSOREDBY)*$/.test(t)) return 'back'
+  // Photo passes print a sample "NAME / LAST NAME"; the no-name passes do not.
+  const named = t.includes('NAME')
   if (t.includes('VVIP')) return 'vvip'
   if (t.includes('VIP')) return 'vip'
   if (t.includes('COACH')) return 'coach'
-  if (t.includes('MEDIA') || t.includes('PRESS')) return 'media'
+  if (t.includes('JUDGE')) return 'judge'
+  if (t.includes('MEDIA') || t.includes('PRESS')) return named ? 'media' : 'mediaplain'
   if (t.includes('ORGANI')) return 'organizer'
-  if (t.includes('OFFICIALS') || t.includes('JUDGE')) return 'officials'
+  if (t.includes('OFFICIAL')) return named ? 'officials' : 'officialplain'
   if (t.includes('SWIMMER') || t.includes('ATHLETE')) return 'swimmer'
   if (t.includes('SCHEDULE')) return 'back'
   return null
@@ -93,8 +102,11 @@ export async function readPassPdf(file) {
 // effects, so the artwork is best rendered once and uploaded as pictures.
 export async function readPassImage(file) {
   const n = file.name.toLowerCase()
-  const kind = (n.match(/vvip|vip|coach|media|organi[sz]er|officials?|swimmer/) || [])[0]
-  const id = kind && (kind.startsWith('organi') ? 'organizer' : kind.startsWith('official') ? 'officials' : kind)
+  const plain = /plain|no-?name|no-?photo/.test(n)
+  const kind = (n.match(/vvip|vip|coach|judge|media|organi[sz]er|officials?|swimmer/) || [])[0]
+  let id = kind && (kind.startsWith('organi') ? 'organizer' : kind.startsWith('official') ? 'officials' : kind)
+  if (plain && id === 'media') id = 'mediaplain'
+  if (plain && id === 'officials') id = 'officialplain'
   const side = /back/.test(n) ? 'back' : 'front'
   const url = URL.createObjectURL(file)
   try {

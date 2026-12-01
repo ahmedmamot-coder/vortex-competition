@@ -11,7 +11,7 @@ export default function Passes({ data, people, passDesigns }) {
   const { designs, reload: reloadDesigns } = passDesigns
   const [holders, setHolders] = useState([])
   const [cat, setCat] = useState('coach')
-  const [blank, setBlank] = useState({ vip: 0, vvip: 0 })
+  const [blank, setBlank] = useState({ vip: 0, vvip: 0, officialplain: 0, mediaplain: 0 })
   const [backs, setBacks] = useState(true)
   const [busy, setBusy] = useState('')
   const [note, setNote] = useState('')
@@ -69,7 +69,7 @@ export default function Passes({ data, people, passDesigns }) {
   }
 
   // One PDF per pass type (front + back of each pass), in this order.
-  const ORDER = ['organizer', 'coach', 'vip', 'vvip', 'media', 'officials']
+  const ORDER = ['organizer', 'coach', 'judge', 'officials', 'media', 'vip', 'vvip', 'officialplain', 'mediaplain']
   async function printEach() {
     const kinds = ORDER.filter((k) => byCat[k].length || blank[k])
     if (!kinds.length) { setNote('Nobody has a pass yet. Add people to a category first.'); return }
@@ -130,7 +130,7 @@ export default function Passes({ data, people, passDesigns }) {
         </div>
         {note && <div className="notice">{note}</div>}
 
-        {(cat === 'vip' || cat === 'vvip') && (
+        {(cat === 'vip' || cat === 'vvip' || cat === 'officialplain' || cat === 'mediaplain') && (
           <label className="small" style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
             Extra blank {info.label} passes (no name):
             <input className="input num" type="number" min="0" max="200" value={blank[cat] || 0} onChange={(e) => setBlank((b) => ({ ...b, [cat]: Math.max(0, Math.min(200, +e.target.value || 0)) }))} style={{ width: 90, minHeight: 34 }} />
@@ -139,7 +139,7 @@ export default function Passes({ data, people, passDesigns }) {
 
         {cat !== 'swimmer' && <AddHolder cat={cat} meet={meet} onAdded={loadHolders} />}
 
-        {cat === 'organizer' || cat === 'officials' ? <PositionMap positions={positions} data={data} /> : null}
+        {cat === 'organizer' || cat === 'officials' || cat === 'judge' || cat === 'media' ? <PositionMap positions={positions} data={data} /> : null}
 
         {!list.length ? <div className="empty">No {info.label.toLowerCase()} yet.</div> : (
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(250px, 1fr))', gap: 10 }}>
