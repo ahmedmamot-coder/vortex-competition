@@ -264,32 +264,42 @@ function vicName(name, t, top, h) {
 }
 const VIC_SLOT_W = 37.5
 
-// Club name under the swimmer's / coach's name, in the frame's blue: one line, or two
-// smaller lines for long names. Positions in mm on the card.
-const VIC_CLUB = { top: 102.6, h: 6.6, one: { size: 2.7, base: 106.3 }, two: { size: 2.3, base1: 105.2, base2: 108.0 } }
+// Club name under the swimmer's / coach's name: white capitals in the pass font, on a
+// curved label in the logo blue. One line, or two smaller lines for long names. Positions in mm.
+const VIC_CLUB = { top: 103.0, h: 6.6, pad: 0.9, one: { size: 2.6 }, two: { size: 2.2 } }
 function vicClub(club) {
-  const w = Math.round(VIC_SLOT_W * PX), hh = Math.round(VIC_CLUB.h * PX)
-  const c = document.createElement('canvas'); c.width = w; c.height = hh
+  const W = VIC_SLOT_W * PX, H = VIC_CLUB.h * PX, pad = VIC_CLUB.pad * PX
+  const c = document.createElement('canvas'); c.width = Math.round(W); c.height = Math.round(H)
   const ctx = c.getContext('2d')
-  ctx.fillStyle = '#5B8DFF'; ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic'
   const text = String(club || '').replace(/\s+/g, ' ').trim().toUpperCase()
   const font = (mm) => { ctx.font = `500 ${mm * PX}px ${VIC_FONT}` }
-  const y = (mm) => (mm - VIC_CLUB.top) * PX
-  font(VIC_CLUB.one.size)
-  if (ctx.measureText(text).width <= w) { ctx.fillText(text, 0, y(VIC_CLUB.one.base)); return c.toDataURL('image/png') }
-  // Two lines: split at the word that balances them best, then shrink if still too wide.
-  const words = text.split(' ')
-  let best = [text, '']
-  font(VIC_CLUB.two.size)
-  for (let i = 1; i < words.length; i++) {
-    const a = words.slice(0, i).join(' '), b = words.slice(i).join(' ')
-    const m = Math.max(ctx.measureText(a).width, ctx.measureText(b).width)
-    if (!best[1] || m < Math.max(ctx.measureText(best[0]).width, ctx.measureText(best[1]).width)) best = [a, b]
+  const maxW = W - pad * 2 - 2
+  let lines = [text], size = VIC_CLUB.one.size
+  font(size)
+  if (ctx.measureText(text).width > maxW) {
+    // Two lines: split at the word that balances them best, then shrink if still too wide.
+    size = VIC_CLUB.two.size; font(size)
+    const words = text.split(' ')
+    let best = null
+    for (let i = 1; i < words.length; i++) {
+      const l = [words.slice(0, i).join(' '), words.slice(i).join(' ')]
+      const m = Math.max(...l.map((t) => ctx.measureText(t).width))
+      if (!best || m < best.m) best = { l, m }
+    }
+    if (best) lines = best.l
+    while (Math.max(...lines.map((l) => ctx.measureText(l).width)) > maxW && size > 1.4) { size -= 0.05; font(size) }
   }
-  let size = VIC_CLUB.two.size
-  while (Math.max(...best.map((l) => ctx.measureText(l).width)) > w && size > 1.5) { size -= 0.05; font(size) }
-  ctx.fillText(best[0], 0, y(VIC_CLUB.two.base1))
-  if (best[1]) ctx.fillText(best[1], 0, y(VIC_CLUB.two.base2))
+  const lh = size * PX * 1.18
+  const textW = Math.max(...lines.map((l) => ctx.measureText(l).width))
+  const boxW = Math.min(W - 2, textW + pad * 2 + (lines.length === 1 ? pad : 0)), boxH = lines.length * lh + pad * 1.2
+  // Curved label in the logo's blue (the X goes from bright blue to deep blue).
+  const r = Math.min(boxH / 2, 1.6 * PX)
+  const g = ctx.createLinearGradient(1, 0, 1 + boxW, 0)
+  g.addColorStop(0, '#0078E8'); g.addColorStop(1, '#2424D2')
+  ctx.beginPath(); ctx.roundRect(1, 1, boxW, boxH, r)
+  ctx.fillStyle = g; ctx.fill()
+  ctx.fillStyle = '#ffffff'; ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic'
+  lines.forEach((l, i) => ctx.fillText(l, 1 + pad + (lines.length === 1 ? pad / 2 : 0), 1 + pad * 0.6 + lh * (i + 1) - size * PX * 0.25))
   return c.toDataURL('image/png')
 }
 
