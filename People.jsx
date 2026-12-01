@@ -88,7 +88,7 @@ export default function People({ data, people }) {
     role: 'Athlete', sub: [clubName[s.club] || s.club, s.birth_year].filter(Boolean).join(' · '), color: ATHLETE_COLOR, marketing: s.marketing_consent, out: s.competing === false, club: clubName[s.club] || s.club || '', pass: 'swimmer', qr: `${window.location.origin}/s/${s.id}`
   })), [swimmers, urls, clubName])
 
-  const rows = (view === 'swimmers' ? swimmerRows : view === 'clubs' || view === 'passes' ? [] : staffRows)
+  const rows = (view === 'swimmers' ? swimmerRows : view === 'clubs' || view === 'passes' || view === 'coaches' ? [] : staffRows)
     .filter((r) => view !== 'swimmers' || !clubFilter || r.raw.club === clubFilter)
     .filter((r) => !q.trim() || `${r.name} ${r.role} ${r.sub}`.toLowerCase().includes(q.trim().toLowerCase()))
     .sort((a, b) => (a.out ? 1 : 0) - (b.out ? 1 : 0) || a.name.localeCompare(b.name))
@@ -162,6 +162,7 @@ export default function People({ data, people }) {
             <button className="pill" aria-pressed={view === 'allstaff'} onClick={() => switchView('allstaff')}>All staff applicants</button>
             <button className="pill" aria-pressed={view === 'swimmers'} onClick={() => switchView('swimmers')}>Swimmers</button>
             <button className="pill" aria-pressed={view === 'clubs'} onClick={() => switchView('clubs')}>Clubs</button>
+            <button className="pill" aria-pressed={view === 'coaches'} onClick={() => switchView('coaches')}>Coaches</button>
             <button className="pill" aria-pressed={view === 'passes'} onClick={() => switchView('passes')}>Passes</button>
           </div>
           {view === 'swimmers' && (
@@ -170,7 +171,7 @@ export default function People({ data, people }) {
               {clubStats.map((c) => <option key={c.code} value={c.code}>{clubName[c.code] || c.code}</option>)}
             </select>
           )}
-          {view !== 'clubs' && view !== 'passes' && <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
+          {view !== 'clubs' && view !== 'passes' && view !== 'coaches' && <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
             <input className="input" style={{ width: 220 }} placeholder="Search name, role, club" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search people" />
             <button className="btn sm primary" onClick={() => printBadges()} disabled={!!busy || !rows.length}>
               {busy === 'badges' ? 'Building badges…' : `Print badges (${chosen.length || rows.length})`}
@@ -179,6 +180,8 @@ export default function People({ data, people }) {
         </div>
         {view === 'passes' ? (
           <Passes data={data} people={people} passDesigns={passDesigns} />
+        ) : view === 'coaches' ? (
+          <CoachesView meet={meet} clubStats={clubStats} clubName={clubName} busy={busy} note={note} onPrint={printBadges} />
         ) : view === 'clubs' ? (
           <ClubsTable clubStats={clubStats} clubs={clubs} meet={meet} reload={loadClubs} busy={busy}
             onBadges={(c) => printBadges((c.names.size
@@ -595,6 +598,82 @@ function LogoCell({ row, code, ensure, reload, setNote }) {
       </button>
       {row?.logo && <button type="button" className="btn sm" style={{ minHeight: 26, fontSize: 11 }} onClick={remove} aria-label={`Remove ${code} logo`}>✕</button>}
       <input ref={ref} type="file" accept="image/png,image/jpeg,image/webp,image/svg+xml" onChange={pick} style={{ display: 'none' }} />
+    </div>
+  )
+}
+
+// All club coaches together, club by club, for printing on the Coach pass. Each club also
+// gets 2 extra Coach passes with no name and no photo (for coaches who arrive late).
+const EXTRA_COACH_PASSES = 2
+function CoachesView({ meet, clubStats, clubName, busy, note, onPrint }) {
+  const [coaches, setCoaches] = useState(null)
+  const [urls, setUrls] = useState({})
+  useEffect(() => {
+    if (!meet) return
+    ;(async () => {
+      const { data } = await supabase.from('vc_pass_holders').select('id,full_name,club_code,organization,photo_path').eq('meet_id', meet.id).eq('category', 'coach').order('full_name')
+      setCoaches(data || [])
+      const paths = (data || []).map((x) => x.photo_path).filter(Boolean)
+      if (paths.length) {
+        const { data: s } = await supabase.storage.from('vc-photos').createSignedUrls(paths, 60 * 60 * 6)
+        setUrls(Object.fromEntries((s || []).filter((d) => d.signedUrl).map((d) => [d.path, d.signedUrl])))
+      }
+    })()
+  }, [meet])
+
+  const groups = useMemo(() => {
+    const byClub = {}
+    ;(coaches || []).forEach((c) => { const k = c.club_code || ''; (byClub[k] = byClub[k] || []).push(c) })
+    const codes = [...new Set([...clubStats.map((c) => c.code), ...Object.keys(byClub).filter(Boolean)])]
+    const list = codes.map((code) => ({ code, name: clubName[code] || code, coaches: byClub[code] || [], noExtra: /^IND\b/i.test(code) || /^independent/i.test(clubName[code] || '') }))
+      .sort((a, b) => a.name.localeCompare(b.name))
+    if (byClub['']) list.push({ code: '', name: 'No club', coaches: byClub[''], noExtra: true })
+    return list
+  }, [coaches, clubStats, clubName])
+
+  const passesFor = (g) => [
+    ...g.coaches.map((c) => ({ name: c.full_name || '', photoUrl: urls[c.photo_path] || null, role: 'Coach', sub: g.name, club: g.code ? g.name : (c.organization || ''), id: c.id, pass: 'coach' })),
+    ...(g.noExtra ? [] : Array.from({ length: EXTRA_COACH_PASSES }, () => ({ name: '', photoUrl: null, role: 'Coach', sub: g.name, club: g.name, id: null, pass: 'coach' })))
+  ]
+  const total = groups.reduce((n, g) => n + g.coaches.length, 0)
+  const extras = groups.filter((g) => !g.noExtra).length * EXTRA_COACH_PASSES
+
+  if (!coaches) return <div className="empty">Loading coaches…</div>
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
+        <div className="small muted">{total} coaches from {groups.filter((g) => g.coaches.length).length} clubs · plus {EXTRA_COACH_PASSES} extra Coach passes per club with no name and no photo ({extras}; none for the independent swimmers). Printed club by club, each club's coaches together.</div>
+        <button className="btn sm primary" disabled={!!busy} onClick={() => onPrint(groups.flatMap(passesFor), 'coaches-all')}>
+          {busy === 'badges' ? 'Building passes…' : `Print all coach passes (${total + extras})`}
+        </button>
+      </div>
+      {note && <div className="notice">{note}</div>}
+      <div className="table">
+        <table>
+          <thead><tr><th>Club</th><th>Coaches</th><th className="num">Passes</th><th /></tr></thead>
+          <tbody>
+            {groups.map((g) => (
+              <tr key={g.code || 'none'}>
+                <td style={{ fontWeight: 700 }}>{g.name}{g.code ? <div className="small muted">{g.code}</div> : null}</td>
+                <td>
+                  {g.coaches.length ? (
+                    <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+                      {g.coaches.map((c) => (
+                        <div key={c.id} style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                          <Avatar src={urls[c.photo_path]} name={c.full_name} size={28} radius={6} />
+                          <span className="small">{c.full_name}</span>
+                        </div>
+                      ))}
+                    </div>
+                  ) : <span className="small muted">No coach added yet</span>}
+                </td>
+                <td className="num">{g.coaches.length}{g.noExtra ? '' : ` + ${EXTRA_COACH_PASSES}`}</td>
+                <td><button className="btn sm" disabled={!!busy} onClick={() => onPrint(passesFor(g), `coaches-${g.code || 'no-club'}`)}>Print</button></td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
     </div>
   )
 }

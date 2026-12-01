@@ -266,19 +266,23 @@ const VIC_SLOT_W = 37.5
 
 // Club name under the swimmer's / coach's name: white capitals in the pass font, on a
 // curved label in the logo blue. One line, or two smaller lines for long names. Positions in mm.
+// Blank pass: centre of the photo/name frame on the card (mm).
+const VIC_CLUB_BLANK = { cx: 52.4, cy: 96.6, w: 68, h: 14, k: 1.6, center: true }
 const VIC_CLUB = { top: 103.0, h: 6.6, pad: 0.9, one: { size: 2.6 }, two: { size: 2.2 } }
-function vicClub(club) {
-  const W = VIC_SLOT_W * PX, H = VIC_CLUB.h * PX, pad = VIC_CLUB.pad * PX
+// opts: w / h (mm) of the image, k = size factor, center = label centred in the image.
+function vicClub(club, opts = {}) {
+  const k = opts.k || 1
+  const W = (opts.w || VIC_SLOT_W) * PX, H = (opts.h || VIC_CLUB.h) * PX, pad = VIC_CLUB.pad * PX * k
   const c = document.createElement('canvas'); c.width = Math.round(W); c.height = Math.round(H)
   const ctx = c.getContext('2d')
   const text = String(club || '').replace(/\s+/g, ' ').trim().toUpperCase()
   const font = (mm) => { ctx.font = `500 ${mm * PX}px ${VIC_FONT}` }
   const maxW = W - pad * 2 - 2
-  let lines = [text], size = VIC_CLUB.one.size
+  let lines = [text], size = VIC_CLUB.one.size * k
   font(size)
   if (ctx.measureText(text).width > maxW) {
     // Two lines: split at the word that balances them best, then shrink if still too wide.
-    size = VIC_CLUB.two.size; font(size)
+    size = VIC_CLUB.two.size * k; font(size)
     const words = text.split(' ')
     let best = null
     for (let i = 1; i < words.length; i++) {
@@ -293,7 +297,9 @@ function vicClub(club) {
   const textW = Math.max(...lines.map((l) => ctx.measureText(l).width))
   const boxW = Math.min(W - 2, textW + pad * 2 + (lines.length === 1 ? pad : 0)), boxH = lines.length * lh + pad * 1.2
   // Curved label in the logo's blue (the X goes from bright blue to deep blue).
-  const r = Math.min(boxH / 2, 1.6 * PX)
+  const r = Math.min(boxH / 2, 1.6 * PX * k)
+  const ox = opts.center ? (W - boxW) / 2 - 1 : 0, oy = opts.center ? (H - boxH) / 2 - 1 : 0
+  ctx.translate(ox, oy)
   const g = ctx.createLinearGradient(1, 0, 1 + boxW, 0)
   g.addColorStop(0, '#0078E8'); g.addColorStop(1, '#2424D2')
   ctx.beginPath(); ctx.roundRect(1, 1, boxW, boxH, r)
@@ -395,6 +401,7 @@ export async function badgesPdf({ people, meet, designs = {}, backs = false, onP
     doc.setFillColor(0, 0, 0); doc.rect(x + 47.5, y + 89.8, 41.8, 13.2, 'F')
     const bleed = 0.25
     if (photo || p.name) doc.addImage(await vicPhoto(photo, p.name), 'JPEG', x + s.x - bleed, y + s.y - bleed, s.size + bleed * 2, s.size + bleed * 2, undefined, 'FAST')
+    // Blank pass (no name, no photo): hide the design's sample photo too — the box stays black.
     else { doc.rect(x + s.x - bleed, y + s.y - bleed, s.size + bleed * 2, s.size + bleed * 2, 'F') }
     if (p.name) {
       const t = VIC_SLOT[p.pass] || VIC_SLOT.swimmer
@@ -403,7 +410,9 @@ export async function badgesPdf({ people, meet, designs = {}, backs = false, onP
       doc.addImage(vicName(p.name, t, top, h), 'PNG', x + VIC_SLOT.textX, y + top, VIC_SLOT.textMaxW, h, undefined, 'FAST')
     }
     if (p.club && (p.pass === 'swimmer' || p.pass === 'coach')) {
-      doc.addImage(vicClub(p.club), 'PNG', x + VIC_SLOT.textX, y + VIC_CLUB.top, VIC_SLOT.textMaxW, VIC_CLUB.h, undefined, 'FAST')
+      if (p.name || photo) doc.addImage(vicClub(p.club), 'PNG', x + VIC_SLOT.textX, y + VIC_CLUB.top, VIC_SLOT.textMaxW, VIC_CLUB.h, undefined, 'FAST')
+      // Blank pass: a bigger club label in the middle of the empty frame.
+      else doc.addImage(vicClub(p.club, VIC_CLUB_BLANK), 'PNG', x + VIC_CLUB_BLANK.cx - VIC_CLUB_BLANK.w / 2, y + VIC_CLUB_BLANK.cy - VIC_CLUB_BLANK.h / 2, VIC_CLUB_BLANK.w, VIC_CLUB_BLANK.h, undefined, 'FAST')
     }
   }
 
