@@ -273,3 +273,44 @@ textarea.input { padding: 12px 14px; min-height: 140px; font-family: ui-monospac
 .tv.vx-page::before, .board.vx-page::before { opacity: .6; }
 .tv.vx-page::after, .board.vx-page::after { opacity: .3; }
 .center-page.vx-page .auth-card, .vx-page .form-page .card { background: #fff; }
+
+/* ---------- Call room attendance (iPad) ---------- */
+.att { display: flex; flex-direction: column; gap: 16px; }
+.att-head { display: flex; align-items: center; gap: 18px; flex-wrap: wrap; background: var(--navy) url("./pattern.png") right top / 520px auto repeat-y; color: #fff; border-radius: 18px; padding: 16px 20px; }
+.att-head img { height: 64px; width: auto; display: block; background: #fff; border-radius: 12px; padding: 8px 14px; }
+.att-head h2 { font-size: 26px; }
+.att-tabs { margin-left: auto; display: flex; gap: 6px; background: rgba(255,255,255,.12); padding: 5px; border-radius: 12px; }
+.att-tabs button { border: 0; min-height: 48px; padding: 0 18px; border-radius: 9px; font-weight: 800; font-size: 15px; background: transparent; color: #d5dbfa; }
+.att-tabs button[aria-pressed="true"] { background: #fff; color: var(--navy); }
+.att-heat { display: flex; align-items: center; gap: 14px; border: 1px solid var(--line); border-radius: 16px; padding: 14px 16px; background: #fff; flex-wrap: wrap; }
+.att-heat h3 { font-size: 26px; margin-top: 2px; }
+.att-nav { width: 60px; height: 60px; border-radius: 14px; border: 1.5px solid #c9cdf5; background: #fff; color: var(--blue); font-size: 30px; font-weight: 800; line-height: 1; }
+.att-jump { width: auto; max-width: 260px; min-height: 48px; }
+.att-counts { display: flex; flex-wrap: wrap; gap: 10px; }
+.att-pill { padding: 10px 16px; border-radius: 999px; font-weight: 800; font-size: 16px; }
+.att-pill.p { background: var(--ok-bg); color: var(--ok); }
+.att-pill.a { background: #fde2e2; color: var(--danger); }
+.att-pill.n { background: var(--soft); color: var(--blue); border: 1.5px dashed #b9bff2; }
+.att-pill.s { background: var(--line-2); color: var(--muted); }
+.att-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(420px, 1fr)); gap: 14px; }
+.att-card { display: flex; align-items: center; gap: 14px; background: #fff; border: 3px solid var(--line); border-radius: 18px; padding: 12px 14px; min-height: 118px; transition: border-color .15s, background .15s; }
+.att-card.present { border-color: #1f9d57; background: #f2fbf6; }
+.att-card.absent { border-color: var(--danger); background: #fff6f5; }
+.att-card.scr, .att-card.empty { opacity: .5; }
+.att-lane { width: 54px; height: 54px; flex: none; border-radius: 14px; background: var(--blue); color: #fff; font-size: 28px; font-weight: 900; display: grid; place-items: center; }
+.att-card.present .att-lane { background: #1f9d57; }
+.att-card.absent .att-lane { background: var(--danger); }
+.att-who { min-width: 0; flex: 1; }
+.att-name { font-weight: 800; font-size: 18px; line-height: 1.2; overflow-wrap: anywhere; }
+.att-club { color: var(--muted); font-size: 14px; margin-top: 3px; font-weight: 600; }
+.att-btns { display: flex; flex-direction: column; gap: 8px; flex: none; }
+.att-b { width: 128px; min-height: 46px; border-radius: 12px; background: #fff; font-weight: 800; font-size: 16px; border: 2px solid; -webkit-tap-highlight-color: transparent; touch-action: manipulation; }
+.att-b.ok { border-color: #1f9d57; color: #11613a; }
+.att-b.no { border-color: var(--danger); color: var(--danger); }
+.att-b.ok.on { background: #1f9d57; color: #fff; }
+.att-b.no.on { background: var(--danger); color: #fff; }
+.att-foot { display: flex; gap: 12px; flex-wrap: wrap; position: sticky; bottom: 0; padding: 12px 0; background: linear-gradient(transparent, #fff 30%); }
+.att-big { flex: 1 1 260px; min-height: 64px; border-radius: 16px; font-size: 18px; font-weight: 800; touch-action: manipulation; }
+.att-big.rest { background: #fff; border: 2px solid var(--danger); color: var(--danger); }
+.att-big.next { background: var(--blue); border: 2px solid var(--blue); color: #fff; }
+@media (max-width: 720px) { .att-grid { grid-template-columns: 1fr; } .att-b { width: 104px; } .att-tabs { margin-left: 0; } }

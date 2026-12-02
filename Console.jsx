@@ -3,6 +3,7 @@ import logoH from './logo-competition.svg'
 import { supabase } from './supabase.js'
 import { useMeet } from './useMeet.js'
 import CallRoom from './CallRoom.jsx'
+import Attendance from './Attendance.jsx'
 import Officials from './Officials.jsx'
 import Applications from './Applications.jsx'
 import Setup from './Setup.jsx'
@@ -14,6 +15,7 @@ import { heatCode } from './lib.js'
 
 const TABS = [
   { id: 'call', label: 'Call Room' },
+  { id: 'attendance', label: 'Attendance' },
   { id: 'officials', label: 'Officials & Positions' },
   { id: 'staff', label: 'Staff Applications' },
   { id: 'people', label: 'People & Photos' },
@@ -109,6 +111,7 @@ export default function Console() {
         ) : (
           <>
             {tab === 'call' && <CallRoom data={data} people={people} onGoSetup={() => pick('setup')} />}
+            {tab === 'attendance' && <Attendance data={data} people={people} />}
             {tab === 'officials' && <Officials data={data} />}
             {tab === 'staff' && <Applications data={data} />}
             {tab === 'people' && <People data={data} people={people} />}

@@ -79,7 +79,7 @@ export default function CallRoom({ data, people, onGoSetup }) {
     await supabase.from('vc_entries').update(patch).eq('id', e.id)
   }
   async function checkAll() {
-    const ids = active.filter((l) => !l.checked_in).map((l) => l.id)
+    const ids = active.filter((l) => !l.checked_in && !l.absent).map((l) => l.id)
     if (!ids.length) return
     data.setEntries((es) => es.map((x) => (ids.includes(x.id) ? { ...x, checked_in: true } : x)))
     await supabase.from('vc_entries').update({ checked_in: true }).in('id', ids)
@@ -181,7 +181,7 @@ export default function CallRoom({ data, people, onGoSetup }) {
               </thead>
               <tbody>
                 {lanes.map((l) => (
-                  <LaneRow key={l.empty ? `e${l.lane}` : l.id} l={l} photo={people?.photoForEntry(l)} heat={sel} lanes={lanes} data={data} onToggleCheck={() => patchEntry(l, { checked_in: !l.checked_in })} onToggleScratch={() => patchEntry(l, { scratched: !l.scratched, checked_in: false })} />
+                  <LaneRow key={l.empty ? `e${l.lane}` : l.id} l={l} photo={people?.photoForEntry(l)} heat={sel} lanes={lanes} data={data} onToggleCheck={() => patchEntry(l, l.checked_in ? { checked_in: false } : { checked_in: true, absent: false })} onToggleScratch={() => patchEntry(l, { scratched: !l.scratched, checked_in: false })} />
                 ))}
               </tbody>
             </table>
@@ -270,7 +270,7 @@ function LaneRow({ l, photo, heat, lanes, data, onToggleCheck, onToggleScratch }
       <td className="small" style={{ color: 'var(--ink-2)' }}>{l.club}</td>
       <td className="num" style={{ fontWeight: 600 }}>{l.seed_time || 'NT'}</td>
       <td>
-        <span className={`chip ${l.scratched ? 'grey' : l.checked_in ? 'ok' : 'warn'}`}>{l.scratched ? 'Scratched' : l.checked_in ? 'Present' : 'Not in'}</span>
+        <span className={`chip ${l.scratched ? 'grey' : l.checked_in ? 'ok' : l.absent ? 'danger' : 'warn'}`} style={l.absent && !l.scratched && !l.checked_in ? { background: '#fde2e2', color: 'var(--danger)' } : undefined}>{l.scratched ? 'Scratched' : l.checked_in ? 'Present' : l.absent ? 'Absent' : 'Not in'}</span>
       </td>
       <td>
         <div className="actions">
