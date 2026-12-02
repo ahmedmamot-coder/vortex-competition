@@ -7,15 +7,15 @@
 
 const SEED = String.raw`(NT|NS|SCR|DQ|X?\d{1,2}:\d{2}\.\d{2}|X?\d{1,2}\.\d{2})`
 const TEAM = String.raw`([A-Z0-9][A-Za-z0-9&'.\-]*(?: \d{1,2})?)`
-const RE_EVENT = /^#(\d+)\s+(.+)$/
-const RE_HEAT = /^Heat\s+(\d+)\s+of\s+(\d+)\b/i
-const RE_HEAT_CONT = /^Heat\s+(\d+)\s*\(#(\d+)\s+(.+?)\)\s*$/i
-const RE_RELAY = new RegExp(String.raw`^(\d{1,2})\s+${TEAM}\s+([A-Z]{1,2}\d{1,3}\s+[A-Z])\s+${SEED}$`)
+const RE_EVENT = /^(?:#|Event\s+)(\d+)\s+(.+)$/i
+const RE_HEAT = /^Heat\s+(\d+)(?:\s+of\s+(\d+))?(?:\s+(?:Timed\s+)?(?:Finals?|Prelims?|Semis?))?\s*$/i
+const RE_HEAT_CONT = /^Heat\s+(\d+)(?:\s+of\s+\d+)?(?:\s+(?:Timed\s+)?(?:Finals?|Prelims?|Semis?))?\s*\((?:#|Event\s+)(\d+)\s+(.+?)\)\s*$/i
+const RE_RELAY = new RegExp(String.raw`^(\d{1,2})\s+(.+?)\s+([A-Z]{1,2}\d{1,3}\s+[A-Z])\s+${SEED}$`)
 const RE_INDIV = new RegExp(String.raw`^(\d{1,2})\s+(.+?)\s+(\d{1,3})\s+${TEAM}\s+${SEED}$`)
 const RE_NAME_ONLY = /^(\d{1,2})\s+([^\d].*,.*)$/
 const RE_AGE_TEAM_SEED = new RegExp(String.raw`^(\d{1,3})\s+${TEAM}\s+${SEED}$`)
-const RE_MEMBER = /([A-Z][^,\d]*?,\s*[^\d]+?)\s+(\d{1,2})(?=\s|$|[A-Z])/g
-const RE_SKIP = /^(Lane\s+(Name|Team)|Meet Program|HY-TEK|Qatar Swimming|Page \d+)/i
+const RE_MEMBER = /([A-Z][^,\d]*?,\s*[^\d]+?)\s+(\d{1,2})(?=\s|$|[A-Z]|\d\))/g
+const RE_SKIP = /^(Lane\s+(Name|Team)|Meet Program|HY-TEK|Qatar Swimming|Page \d+)|VR-RC|\bRecord\b/i
 
 function linesOf(items, tol = 2.5) {
   const sorted = [...items].filter((i) => i.str && i.str.trim()).sort((a, b) => b.y - a.y || a.x - b.x)
@@ -32,20 +32,26 @@ function linesOf(items, tol = 2.5) {
   }))
 }
 
-// Column starts = x positions where "Heat", "#n" or "Lane" headers begin.
-function columnBounds(items, width) {
-  const starts = items
-    .filter((i) => /^(Heat|#\d+|Lane)\b/.test(i.str.trim()))
-    .map((i) => Math.round(i.x))
-    .sort((a, b) => a - b)
-  const clusters = []
-  for (const x of starts) {
-    const c = clusters[clusters.length - 1]
-    if (c && x - c.max < 25) { c.max = x; c.n++ } else clusters.push({ min: x, max: x, n: 1 })
+// Column starts = x positions where "Heat", "#n", "Event n" or "Lane" headers begin.
+// A column with a single header on the page still counts; when there is only one
+// header column, the lane numbers' x positions decide (2- or 3-column programs).
+function clustersOf(xs, gap = 25) {
+  const out = []
+  for (const x of [...xs].sort((a, b) => a - b)) {
+    const c = out[out.length - 1]
+    if (c && x - c.max < gap) { c.max = x; c.n++ } else out.push({ min: x, max: x, n: 1 })
   }
-  const cols = clusters.filter((c) => c.n >= 2).map((c) => c.min)
+  return out
+}
+function columnBounds(items, width) {
+  const heads = clustersOf(items.filter((i) => /^(Heat|#\d+|Event \d+|Lane)\b/.test(i.str.trim())).map((i) => Math.round(i.x)))
+  let cols = heads.map((c) => c.min)
+  if (cols.length < 2) {
+    const lanes = clustersOf(items.filter((i) => /^\d{1,2}$/.test(i.str.trim())).map((i) => Math.round(i.x)), 40).filter((c) => c.n >= 3)
+    if (lanes.length >= 2) cols = lanes.map((c) => c.min - 12)
+  }
   if (cols.length >= 2) return cols.slice(1).map((x) => x - 6)
-  return [width / 3, (2 * width) / 3]
+  return [Infinity]
 }
 
 export function parseHeatSheet(pages) {
@@ -78,7 +84,9 @@ export function parseHeatSheet(pages) {
     })
 
     for (const col of cols) {
-      for (const { text } of linesOf(col)) {
+      for (const { text: raw } of linesOf(col)) {
+        const text = raw.replace(/(\s*_{2,})+\s*$/, '').trim()
+        if (!text) continue
         if (RE_SKIP.test(text)) continue
         let m
         if ((m = text.match(RE_HEAT_CONT))) {
