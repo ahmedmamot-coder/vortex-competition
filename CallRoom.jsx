@@ -1,9 +1,27 @@
 import { useEffect, useMemo, useState } from 'react'
 import { supabase } from './supabase.js'
-import { STAGES, announceText, heatCode, statusFor } from './lib.js'
+import { STAGES, announceText, heatCode, statusFor, spokenEventName } from './lib.js'
 import { Avatar } from './photos.jsx'
 
-export default function CallRoom({ data, people, onGoSetup }) {
+export default function CallRoom(props) {
+  const [view, setView] = useState(() => { try { return localStorage.getItem('vc-call-view') || 'event' } catch { return 'event' } })
+  const pickView = (v) => { setView(v); try { localStorage.setItem('vc-call-view', v) } catch { /* ignore */ } }
+  const toggle = (
+    <nav className="tabs" aria-label="Call by" style={{ alignSelf: 'flex-start' }}>
+      <button aria-pressed={view === 'event'} onClick={() => pickView('event')}>Call by event</button>
+      <button aria-pressed={view === 'heat'} onClick={() => pickView('heat')}>Call by heat</button>
+    </nav>
+  )
+  if (!props.data.order.length) return <HeatCallRoom {...props} />
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+      {toggle}
+      {view === 'event' ? <EventCallRoom {...props} /> : <HeatCallRoom {...props} />}
+    </div>
+  )
+}
+
+function HeatCallRoom({ data, people, onGoSetup }) {
   const { order, runIdx, entries, meet, laneStart } = data
   const [selId, setSelId] = useState(null)
 
@@ -336,5 +354,164 @@ function PhoneAlertTest({ meet }) {
         {note && <div role="status" style={{ fontWeight: 700 }}>{note}</div>}
       </div>
     </details>
+  )
+}
+
+// ---------- Call by event: every heat of one event is called together ----------
+function EventCallRoom({ data, people }) {
+  const { order, runIdx, entries, meet, laneStart } = data
+  const events = useMemo(() => {
+    const m = new Map()
+    order.forEach((h, i) => {
+      const k = `${h.event_no}|${h.event_name}`
+      if (!m.has(k)) m.set(k, { key: k, event_no: h.event_no, event_name: h.event_name, heats: [], first: i })
+      m.get(k).heats.push({ ...h, idx: i })
+    })
+    return [...m.values()]
+  }, [order])
+  const [selKey, setSelKey] = useState(null)
+  const [autoTv] = useState(() => { try { return localStorage.getItem('vc-auto-tv') !== '0' } catch { return true } })
+  const [note, setNote] = useState('')
+
+  useEffect(() => {
+    if (selKey && events.some((e) => e.key === selKey)) return
+    const e = events.find((x) => x.heats.some((h) => h.idx > runIdx && h.call_stage < 4)) || events[0]
+    if (e) setSelKey(e.key)
+  }, [events, runIdx, selKey])
+
+  const ei = events.findIndex((e) => e.key === selKey)
+  const ev = events[ei]
+  if (!ev) return null
+  const stage = Math.min(...ev.heats.map((h) => h.call_stage || 0))
+  const ids = new Set(ev.heats.map((h) => h.id))
+  const evEntries = entries.filter((e) => ids.has(e.heat_id))
+  const active = evEntries.filter((e) => !e.scratched)
+  const present = active.filter((e) => e.checked_in).length
+  const absent = active.filter((e) => e.absent).length
+  const lanesFor = (h) => {
+    const n = meet?.lanes || 8
+    const byLane = new Map(evEntries.filter((e) => e.heat_id === h.id).map((e) => [e.lane, e]))
+    const out = []
+    for (let l = laneStart; l < laneStart + n; l++) out.push(byLane.get(l) || { lane: l, empty: true })
+    return out
+  }
+  const evStatus = (e) => {
+    const st = Math.min(...e.heats.map((h) => h.call_stage || 0))
+    const last = e.heats[e.heats.length - 1].idx
+    if (last <= runIdx) return { label: 'Completed', cls: 'grey' }
+    if (e.heats.some((h) => h.idx === runIdx)) return { label: 'Racing', cls: 'ok' }
+    return { label: STAGES[st], cls: st === 0 ? 'warn' : st >= 3 ? 'ok' : 'info' }
+  }
+
+  async function setStage(s) {
+    const updated_at = new Date().toISOString()
+    const hids = ev.heats.map((h) => h.id)
+    data.setHeats((hs) => hs.map((x) => (hids.includes(x.id) ? { ...x, call_stage: s, updated_at } : x)))
+    const { error } = await supabase.from('vc_heats').update({ call_stage: s, updated_at }).in('id', hids)
+    if (error) { setNote(`Could not save: ${error.message}`); return }
+    if (s >= 1 && s <= 3) {
+      const word = ['', 'First call', 'Second call', 'Final call'][s]
+      const wordAr = ['', 'النداء الأول', 'النداء الثاني', 'النداء الأخير'][s]
+      const n = ev.heats.length
+      if (autoTv) {
+        const en = `${word}. Event ${ev.event_no}, ${spokenEventName(ev.event_name)}, all ${n} heat${n === 1 ? '' : 's'}. Swimmers, ${s === 3 ? 'report to the call room now' : 'please go to the call room'}.`
+        const ar = `${wordAr}. السباق رقم ${ev.event_no}، جميع التصفيات. ${s === 3 ? 'على السباحين التوجه إلى غرفة النداء الآن.' : 'يرجى من السباحين التوجه إلى غرفة النداء.'}`
+        await supabase.from('vc_announcements').insert({ meet_id: meet.id, message: en })
+        await supabase.from('vc_announcements').insert({ meet_id: meet.id, message: ar })
+      }
+      let sent = 0, phones = 0
+      await Promise.all(ev.heats.map((h) => supabase.functions.invoke('vc-push', { body: { action: 'call', heat_id: h.id, stage: s } })
+        .then(({ data: r }) => { sent += r?.sent || 0; phones += r?.phones || 0 })))
+      setNote(`${word} made for all ${n} heats of Event ${ev.event_no}${autoTv ? ' · announced on the TV' : ''}${phones ? ` · phone alerts ${sent} of ${phones}` : ''}.`)
+    } else setNote(s === 4 ? `Event ${ev.event_no} released to the blocks.` : `Event ${ev.event_no} reset.`)
+  }
+  async function checkAll() {
+    const idsIn = active.filter((l) => !l.checked_in && !l.absent).map((l) => l.id)
+    if (!idsIn.length) return
+    data.setEntries((es) => es.map((x) => (idsIn.includes(x.id) ? { ...x, checked_in: true } : x)))
+    await supabase.from('vc_entries').update({ checked_in: true }).in('id', idsIn)
+  }
+  async function patchEntry(e, patch) {
+    data.setEntries((es) => es.map((x) => (x.id === e.id ? { ...x, ...patch } : x)))
+    await supabase.from('vc_entries').update(patch).eq('id', e.id)
+  }
+  const go = (i) => { if (events[i]) { setSelKey(events[i].key); setNote(''); window.scrollTo({ top: 0, behavior: 'smooth' }) } }
+  const btnLabel = ['Make 1st call', 'Make 2nd call', 'Make final call', 'Release to blocks', 'Go to next event'][stage]
+  function primary() { if (stage < 4) setStage(stage + 1); else go(ei + 1) }
+
+  return (
+    <section className="split" aria-label="Call room by event">
+      <div className="side list">
+        <div className="list-head">
+          <h2 style={{ fontSize: 17 }}>Event order</h2>
+          <span className="small muted">{events.length} events</span>
+        </div>
+        <div className="list-scroll">
+          {events.map((e) => {
+            const st = evStatus(e)
+            return (
+              <button key={e.key} className={`qrow ${e.key === selKey ? 'sel' : ''}`} onClick={() => { setSelKey(e.key); setNote('') }}>
+                <span className="code">E{e.event_no}</span>
+                <span className="nm">{e.event_name} <span className="muted small">· {e.heats.length} heat{e.heats.length === 1 ? '' : 's'}</span></span>
+                <span className={`chip ${st.cls}`}>{st.label}</span>
+              </button>
+            )
+          })}
+        </div>
+      </div>
+
+      <div className="main">
+        <div className="card" style={{ padding: 22, display: 'flex', flexDirection: 'column', gap: 18 }}>
+          <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', gap: 12 }}>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+              <div className="eyebrow blue">Call room · by event · {evStatus(ev).label}</div>
+              <h2 style={{ fontSize: 28 }}>Event {ev.event_no} · all {ev.heats.length} heat{ev.heats.length === 1 ? '' : 's'}</h2>
+              <div style={{ color: 'var(--ink-2)' }}>{ev.event_name}</div>
+            </div>
+            <div style={{ display: 'flex', gap: 8 }}>
+              <button className="btn" aria-label="Previous event" disabled={ei <= 0} onClick={() => go(ei - 1)}><Chevron dir="left" /></button>
+              <button className="btn" aria-label="Next event" disabled={ei >= events.length - 1} onClick={() => go(ei + 1)}><Chevron dir="right" /></button>
+            </div>
+          </div>
+
+          <ol className="stages" aria-label="Call stages">
+            {STAGES.map((n, i) => (
+              <li key={n} className={`${i <= stage ? 'on' : ''} ${i === 3 && stage === 3 ? 'final' : ''}`}><span className="b" />{n}</li>
+            ))}
+          </ol>
+
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, alignItems: 'center' }}>
+            <button className="btn primary" style={{ minHeight: 48 }} onClick={primary} disabled={stage === 4 && ei >= events.length - 1}>{btnLabel}{stage < 4 ? ` · all ${ev.heats.length} heats` : ''}</button>
+            <button className="btn" onClick={checkAll}>Check in all present</button>
+            <button className="btn" onClick={() => setStage(0)}>Reset event</button>
+            <span style={{ marginLeft: 'auto', fontWeight: 700 }}>
+              {present} / {active.length} present <span className="muted" style={{ fontWeight: 500 }}>· {absent} absent · {evEntries.length - active.length} scratched</span>
+            </span>
+          </div>
+          {note && <div className="small" role="status" style={{ fontWeight: 700, color: 'var(--navy)' }}>{note}</div>}
+        </div>
+
+        {ev.heats.map((h) => {
+          const lanes = lanesFor(h)
+          return (
+            <div key={h.id} className="table">
+              <table>
+                <thead>
+                  <tr><th colSpan={6} style={{ background: 'var(--soft)', color: 'var(--navy)', fontSize: 14 }}>Heat {h.heat_no} of {h.heat_total} <span className="muted" style={{ fontWeight: 600 }}>· {STAGES[h.call_stage || 0]}</span></th></tr>
+                  <tr><th style={{ width: 70 }}>Lane</th><th>Swimmer</th><th>Club</th><th>Seed</th><th>Status</th><th style={{ textAlign: 'right', minWidth: 250 }}>Action</th></tr>
+                </thead>
+                <tbody>
+                  {lanes.map((l) => (
+                    <LaneRow key={l.empty ? `e${h.id}${l.lane}` : l.id} l={l} photo={people?.photoForEntry(l)} heat={h} lanes={lanes} data={data}
+                      onToggleCheck={() => patchEntry(l, l.checked_in ? { checked_in: false } : { checked_in: true, absent: false })}
+                      onToggleScratch={() => patchEntry(l, { scratched: !l.scratched, checked_in: false })} />
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )
+        })}
+      </div>
+    </section>
   )
 }

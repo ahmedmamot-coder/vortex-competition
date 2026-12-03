@@ -71,6 +71,10 @@ export default function TV() {
   const [voiceOn, setVoiceOn] = useState(false)
   const [lang, setLang] = useState(() => pref('vc-tv-lang', 'en-ar'))
   const [repeat, setRepeat] = useState(() => pref('vc-tv-repeat', 1))
+  const [engine, setEngine] = useState(() => pref('vc-tv-engine', 'auto'))
+  const engineRef = useRef(engine)
+  engineRef.current = engine
+  const player = useRef(null)
   const [flash, setFlash] = useState(null)
   const [clock, setClock] = useState(() => new Date())
   const [showControls, setShowControls] = useState(true)
@@ -85,6 +89,7 @@ export default function TV() {
   useEffect(() => { const t = setInterval(() => setClock(new Date()), 15000); return () => clearInterval(t) }, [])
   useEffect(() => { savePref('vc-tv-lang', lang) }, [lang])
   useEffect(() => { savePref('vc-tv-repeat', repeat) }, [repeat])
+  useEffect(() => { savePref('vc-tv-engine', engine) }, [engine])
   useEffect(() => { if (!voiceOn && mode !== 'display') return; const t = setTimeout(() => setShowControls(false), 8000); return () => clearTimeout(t) }, [voiceOn, mode, showControls])
 
   // ---------- audio ----------
@@ -115,22 +120,54 @@ export default function TV() {
     return pool[0] || null
   }
 
-  function say(text, code) {
+  // Online voice: spoken MP3 made by the vc-tts server function (works on TVs with no voice installed).
+  function sayOnline(text, code) {
+    return new Promise((resolve) => {
+      if (!text) return resolve()
+      const a = player.current || new Audio()
+      player.current = a
+      const url = `${import.meta.env.VITE_SUPABASE_URL || 'https://qhrpwiakobgcxfmcoyfg.supabase.co'}/functions/v1/vc-tts?key=${encodeURIComponent(key || '')}&l=${code}&t=${encodeURIComponent(text)}`
+      let finished = false
+      const done = () => { if (!finished) { finished = true; resolve() } }
+      a.onended = done; a.onerror = done
+      setTimeout(done, 30000)
+      a.src = url
+      a.volume = 1
+      a.play().catch(done)
+    })
+  }
+
+  // Device voice. Resolves true if it really started speaking.
+  function sayDevice(text, code) {
     return new Promise((resolve) => {
       const synth = window.speechSynthesis
-      if (!synth || !text) return resolve()
+      if (!synth || !text) return resolve(false)
       const voice = pickVoice(code)
-      if (code === 'ar' && !voice) return resolve() // no Arabic voice installed on this device
+      if (code === 'ar' && !voice) return resolve(false)
+      synth.cancel()
       const u = new SpeechSynthesisUtterance(text)
       if (voice) { u.voice = voice; u.lang = voice.lang } else u.lang = code === 'ar' ? 'ar-SA' : 'en-GB'
       u.rate = code === 'ar' ? 0.9 : 0.92
       u.pitch = 1
       u.volume = 1
-      const done = () => resolve()
-      u.onend = done; u.onerror = done
-      setTimeout(done, 20000)
+      let started = false, finished = false
+      const done = (ok) => { if (!finished) { finished = true; resolve(ok) } }
+      u.onstart = () => { started = true }
+      u.onend = () => done(true); u.onerror = () => done(started)
+      setTimeout(() => { if (!started) { synth.cancel(); done(false) } }, 2500)
+      setTimeout(() => done(started), 25000)
       synth.speak(u)
     })
+  }
+
+  async function say(text, code) {
+    if (!text) return
+    const eng = engineRef.current
+    if (eng === 'online') return sayOnline(text, code)
+    const hasVoices = (window.speechSynthesis?.getVoices() || []).length > 0
+    if (eng === 'auto' && !hasVoices) return sayOnline(text, code)
+    const ok = await sayDevice(text, code)
+    if (!ok && eng === 'auto') await sayOnline(text, code)
   }
 
   async function runQueue() {
@@ -207,10 +244,31 @@ export default function TV() {
       const u = new SpeechSynthesisUtterance(' ') // unlocks speech on Safari / iPad
       u.volume = 0
       window.speechSynthesis?.speak(u)
+      // Unlock the audio player too (browsers only allow sound after a tap)
+      const a = player.current || new Audio()
+      player.current = a
+      a.src = 'data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQAAAAA='
+      a.play().catch(() => {})
     } catch { /* ignore */ }
     setVoiceOn(true)
     setMode('voice'); savePref('vc-tv-mode', 'voice')
   }
+  // Voice TV after a restart: turn sound back on by itself if the browser allows it,
+  // otherwise on the first tap or key press anywhere on the screen.
+  useEffect(() => {
+    if (mode !== 'voice' || voiceOn) return
+    try {
+      const AC = window.AudioContext || window.webkitAudioContext
+      const ctx = AC ? new AC() : null
+      if (ctx && ctx.state === 'running') { audioCtx.current = ctx; enableVoice() }
+      else ctx?.close?.()
+    } catch { /* ignore */ }
+    const on = () => enableVoice()
+    document.addEventListener('pointerdown', on, { once: true })
+    document.addEventListener('keydown', on, { once: true })
+    return () => { document.removeEventListener('pointerdown', on); document.removeEventListener('keydown', on) }
+  }, [mode, voiceOn]) // eslint-disable-line react-hooks/exhaustive-deps
+
   function displayOnly() {
     setVoiceOn(false)
     setMode('display'); savePref('vc-tv-mode', 'display')
@@ -322,6 +380,12 @@ export default function TV() {
           <div style={{ fontSize: 26, fontWeight: 800 }}>This TV link is not valid</div>
           <div className="small muted">Open Meet Setup → Spectator TV in the console and use the current TV link. Links stop working when a new one is generated.</div>
         </div>
+      ) : !voiceOn && mode === 'voice' ? (
+        <div className="tv-enable" onClick={enableVoice}>
+          <div style={{ fontSize: 30, fontWeight: 800 }}>Tap anywhere to turn the sound on</div>
+          <div className="small muted">This is the voice TV. Browsers need one tap after a restart before they can play sound.</div>
+          <button className="btn" style={{ minHeight: 48 }} onClick={(e) => { e.stopPropagation(); displayOnly() }}>Use this TV without sound</button>
+        </div>
       ) : !voiceOn && mode !== 'display' ? (
         <div className="tv-enable">
           <div style={{ fontSize: 24, fontWeight: 800 }}>Set up this screen</div>
@@ -340,6 +404,11 @@ export default function TV() {
             <select className="input" aria-label="Repeat" value={repeat} onChange={(e) => setRepeat(+e.target.value)} style={{ width: 'auto', minHeight: 36 }}>
               <option value={1}>Say once</option>
               <option value={2}>Say twice</option>
+            </select>
+            <select className="input" aria-label="Voice" value={engine} onChange={(e) => setEngine(e.target.value)} style={{ width: 'auto', minHeight: 36 }}>
+              <option value="auto">Voice: automatic</option>
+              <option value="online">Voice: online (for TVs)</option>
+              <option value="device">Voice: this device</option>
             </select>
             <button className="btn sm" onClick={testVoice}>Test voice</button>
           </>}
