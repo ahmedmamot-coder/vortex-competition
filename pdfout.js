@@ -634,3 +634,90 @@ export async function staffProfilesPdf({ people, meet, onProgress }) {
   })
   return doc
 }
+
+// Branded staff payroll sheet (landscape A4) with totals and sign-off lines.
+// Logo flattened onto white as JPEG: embeds reliably in every PDF viewer.
+async function logoJpeg() {
+  try {
+    const img = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = logoUrl })
+    const k = Math.min(1, 900 / img.naturalWidth), c = document.createElement('canvas')
+    c.width = Math.round(img.naturalWidth * k); c.height = Math.round(img.naturalHeight * k)
+    const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.drawImage(img, 0, 0, c.width, c.height)
+    return { data: c.toDataURL('image/jpeg', 0.92), ratio: c.width / c.height, fmt: 'JPEG' }
+  } catch { return null }
+}
+
+export async function payrollPdf({ rows, meet }) {
+  const { jsPDF } = await loadJsPDF()
+  const doc = new jsPDF({ unit: 'mm', format: 'a4', orientation: 'landscape' })
+  const logo = await logoJpeg()
+  const W = 297, H = 210, M = 14
+  const total = rows.reduce((s, r) => s + r.amount, 0)
+  const money = (n) => Number(n || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+  const cols = [
+    ['#', 9, 'r'], ['Full name', 66], ['Position', 42], ['Group', 36], ['Mobile', 28], ['Bank / Fawran', 42], ['Signed up', 18], ['Amount (QAR)', 28, 'r']
+  ]
+  const head = (first) => {
+    doc.setFillColor(...NAVY); doc.rect(0, 0, W, 4, 'F')
+    if (logo) { const lw = first ? 52 : 36, lh = lw / logo.ratio; doc.addImage(logo.data, 'JPEG', M, 9, lw, lh, 'vc-logo-pay') }
+    doc.setFont('helvetica', 'bold'); doc.setTextColor(...NAVY); doc.setFontSize(first ? 18 : 12)
+    doc.text('Staff payroll', W - M, first ? 17 : 14, { align: 'right' })
+    doc.setFontSize(10); doc.setTextColor(31, 35, 201)
+    doc.text(pdfText(meet?.name || 'Vortex Competition'), W - M, first ? 24 : 19.5, { align: 'right' })
+    if (first) {
+      doc.setFont('helvetica', 'normal'); doc.setFontSize(8.5); doc.setTextColor(...MUTED)
+      doc.text(`Vortex Aquatics - Hamad Aquatic Center, Doha - generated ${new Date().toLocaleString('en-GB')}`, W - M, 29.5, { align: 'right' })
+    }
+  }
+  head(true)
+  // Summary tiles
+  const tiles = [['Approved staff', String(rows.length)], ['Signed up', String(rows.filter((r) => !r.added_by_organizer).length)], ['Added by organizer', String(rows.filter((r) => r.added_by_organizer).length)], ['Total payable', 'QAR ' + money(total)]]
+  const tw = (W - M * 2 - 9) / 4
+  tiles.forEach(([k, v], i) => {
+    const x = M + i * (tw + 3)
+    doc.setFillColor(i === 3 ? 31 : 243, i === 3 ? 35 : 245, i === 3 ? 201 : 255); doc.roundedRect(x, 37, tw, 18, 2.5, 2.5, 'F')
+    doc.setFont('helvetica', 'normal'); doc.setFontSize(8); doc.setTextColor(...(i === 3 ? [220, 224, 255] : MUTED)); doc.text(k, x + 4, 43)
+    doc.setFont('helvetica', 'bold'); doc.setFontSize(14); doc.setTextColor(...(i === 3 ? [255, 255, 255] : NAVY)); doc.text(v, x + 4, 51.5)
+  })
+  const thead = (y) => {
+    doc.setFillColor(...NAVY); doc.rect(M, y, W - M * 2, 8, 'F')
+    doc.setFont('helvetica', 'bold'); doc.setFontSize(8.5); doc.setTextColor(255, 255, 255)
+    let x = M
+    cols.forEach(([h, w, al]) => { doc.text(h, al === 'r' ? x + w - 2.5 : x + 2.5, y + 5.4, al === 'r' ? { align: 'right' } : undefined); x += w })
+    return y + 8
+  }
+  let y = thead(62)
+  const RH = 6.6
+  rows.forEach((r, i) => {
+    if (y + RH > H - 16) { doc.addPage(); head(false); y = thead(28) }
+    if (i % 2) { doc.setFillColor(246, 247, 252); doc.rect(M, y, W - M * 2, RH, 'F') }
+    doc.setDrawColor(...LINE); doc.setLineWidth(0.2); doc.line(M, y + RH, W - M, y + RH)
+    const bank = [r.bank_name, r.fawran_mobile ? 'Fawran ' + r.fawran_mobile : ''].filter(Boolean).join(' / ') || '-'
+    const cells = [String(i + 1), r.full_name, r.position, r.group || '-', r.mobile ? '+974 ' + r.mobile : '-', bank, r.added_by_organizer ? 'No' : 'Yes', money(r.amount)]
+    let x = M
+    cells.forEach((c, j) => {
+      const [, w, al] = cols[j]
+      doc.setFont('helvetica', j === 1 || j === 7 ? 'bold' : 'normal'); doc.setFontSize(8.5)
+      doc.setTextColor(...(j === 6 && r.added_by_organizer ? [138, 58, 6] : NAVY))
+      const t = doc.splitTextToSize(pdfText(c), w - 4)[0] || ''
+      doc.text(t, al === 'r' ? x + w - 2.5 : x + 2.5, y + 4.4, al === 'r' ? { align: 'right' } : undefined)
+      x += w
+    })
+    y += RH
+  })
+  if (y + 30 > H - 10) { doc.addPage(); head(false); y = 28 }
+  doc.setFillColor(31, 35, 201); doc.rect(M, y, W - M * 2, 9, 'F')
+  doc.setFont('helvetica', 'bold'); doc.setFontSize(10); doc.setTextColor(255, 255, 255)
+  doc.text(`TOTAL - ${rows.length} staff`, M + 2.5, y + 6); doc.text('QAR ' + money(total), W - M - 2.5, y + 6, { align: 'right' })
+  y += 22
+  doc.setDrawColor(...MUTED); doc.setLineWidth(0.3)
+  doc.line(M, y, M + 80, y); doc.line(W - M - 80, y, W - M, y)
+  doc.setFont('helvetica', 'normal'); doc.setFontSize(8.5); doc.setTextColor(...MUTED)
+  doc.text('Prepared by', M, y + 5); doc.text('Approved by - Aquatic Manager', W - M - 80, y + 5)
+  const n = doc.internal.getNumberOfPages()
+  for (let p = 1; p <= n; p++) {
+    doc.setPage(p); doc.setFontSize(7.5); doc.setTextColor(150, 152, 170)
+    doc.text(`Confidential - payroll  |  Page ${p} of ${n}`, W / 2, H - 6, { align: 'center' })
+  }
+  return doc
+}
