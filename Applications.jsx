@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { supabase } from './supabase.js'
 import { download, maskQid, toCsv } from './lib.js'
 import { Avatar } from './photos.jsx'
+import Payroll, { usePayrollAccess } from './Payroll.jsx'
 
 const FILTERS = ['all', 'pending', 'approved', 'declined']
 const initials = (name = '') => name.trim().split(/\s+/).slice(0, 2).map((w) => w[0]?.toUpperCase() || '').join('') || '?'
@@ -12,6 +13,8 @@ export default function Applications({ data }) {
   const [pos, setPos] = useState('')
   const [revealed, setRevealed] = useState({})
   const [copied, setCopied] = useState(false)
+  const canPay = usePayrollAccess()
+  const [showPay, setShowPay] = useState(false)
 
   const list = apps.filter((a) => (filter === 'all' || a.status === filter) && (!pos || a.position === pos))
   const regLink = `${window.location.origin}/register`
@@ -77,6 +80,7 @@ export default function Applications({ data }) {
           <p className="muted" style={{ margin: '4px 0 0' }}>QID is masked — press Show details to reveal it.</p>
         </div>
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+          {canPay && <button className="btn sm" style={{ borderColor: '#1f23c9', color: '#1f23c9' }} onClick={() => setShowPay((v) => !v)}>{showPay ? 'Hide payments' : 'Payments (private)'}</button>}
           <button className="btn sm dark" onClick={copyLink}>{copied ? 'Link copied' : 'Copy registration link'}</button>
           <a className="btn sm" href="/register" target="_blank" rel="noreferrer">Open form</a>
           <button className="btn sm" onClick={exportApproved}>Export approved (CSV)</button>
@@ -84,6 +88,7 @@ export default function Applications({ data }) {
         </div>
       </div>
       {note && <div className="notice">{note}</div>}
+      {canPay && showPay && <Payroll data={data} onClose={() => setShowPay(false)} />}
 
       <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
         <div className="pills" role="group" aria-label="Status filter">
