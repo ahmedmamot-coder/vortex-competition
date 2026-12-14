@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { supabase } from './supabase.js'
 
-// Staff payments — visible and editable only for the payroll owner (vc_is_payroll()).
+// Staff payments — visible and editable only for the payroll owner (vc_is_pay_owner()).
 // Approved staff get the default amount unless an amount is set for them.
 // Extra people (announcer, timing, …) can be added even without a registration form.
 
@@ -11,87 +11,100 @@ export function usePayrollAccess() {
   const [ok, setOk] = useState(false)
   useEffect(() => {
     let live = true
-    supabase.rpc('vc_is_payroll').then(({ data }) => { if (live) setOk(data === true) })
+    supabase.rpc('vc_is_pay_owner').then(({ data }) => { if (live) setOk(data === true) })
     return () => { live = false }
   }, [])
   return ok
 }
 
+const NOT_SIGNED = 'Added by organizer — did not sign up'
+const notSigned = (a) => a.added_by_organizer === true || /did not sign/i.test(a.admin_note || '')
+
+// Data: vc_pay_rates (meet_id, position, amount; position '*' = everyone),
+// vc_staff_pay (application_id, amount = personal amount). People without a form are
+// approved vc_applications rows with the "did not sign up" note.
 export default function Payroll({ data, onClose }) {
   const { apps, meet, positions } = data
-  const [rows, setRows] = useState(null)
-  const [settings, setSettings] = useState({ default_amount: 1200, currency: 'QAR' })
+  const [rates, setRates] = useState(null)
+  const [over, setOver] = useState({})
   const [defDraft, setDefDraft] = useState('1200')
   const [msg, setMsg] = useState('')
   const [busy, setBusy] = useState('')
-  const [add, setAdd] = useState({ full_name: '', position: '', amount: '', signed: false })
+  const [add, setAdd] = useState({ full_name: '', position: '', amount: '' })
   const group = useMemo(() => Object.fromEntries(positions.map((p) => [p.name, p.group_name])), [positions])
+  const cur = 'QAR'
 
   async function load() {
-    const [s, r] = await Promise.all([
-      supabase.from('vc_pay_settings').select('*').eq('meet_id', meet.id).maybeSingle(),
-      supabase.from('vc_staff_pay').select('*').eq('meet_id', meet.id).order('created_at')
+    const [r, o] = await Promise.all([
+      supabase.from('vc_pay_rates').select('*').eq('meet_id', meet.id),
+      supabase.from('vc_staff_pay').select('application_id, amount')
     ])
-    if (r.error) { setMsg(`Could not load payments: ${r.error.message}`); setRows([]); return }
-    if (s.data) { setSettings(s.data); setDefDraft(String(s.data.default_amount)) }
-    setRows(r.data || [])
+    if (r.error || o.error) { setMsg(`Could not load payments: ${(r.error || o.error).message}`); setRates([]); return }
+    setRates(r.data || [])
+    setOver(Object.fromEntries((o.data || []).map((x) => [x.application_id, Number(x.amount)])))
+    const d = (r.data || []).find((x) => x.position === '*')
+    if (d) setDefDraft(String(Number(d.amount)))
   }
   useEffect(() => { if (meet?.id) load() }, [meet?.id]) // eslint-disable-line react-hooks/exhaustive-deps
 
-  const cur = settings.currency || 'QAR'
-  const def = Number(settings.default_amount) || 0
+  const rateOf = useMemo(() => Object.fromEntries((rates || []).map((x) => [x.position, Number(x.amount)])), [rates])
+  const def = rateOf['*'] ?? 1200
   const list = useMemo(() => {
-    if (!rows) return []
-    const byApp = new Map(rows.filter((r) => r.application_id).map((r) => [r.application_id, r]))
-    const approved = apps.filter((a) => a.status === 'approved').map((a) => {
-      const r = byApp.get(a.id)
-      return { key: a.id, appId: a.id, row: r, name: a.full_name, position: a.position, group: group[a.position] || '', signed: true, amount: r?.amount != null ? Number(r.amount) : def, custom: r?.amount != null, note: r?.note || '' }
-    })
-    const extra = rows.filter((r) => !r.application_id).map((r) => ({ key: r.id, row: r, name: r.full_name, position: r.position, group: '', signed: r.signed, amount: r.amount != null ? Number(r.amount) : def, custom: r.amount != null, note: r.note || '', extra: true }))
-    return [...approved.sort((a, b) => a.name.localeCompare(b.name)), ...extra]
-  }, [rows, apps, def, group])
+    if (!rates) return []
+    return apps.filter((a) => a.status === 'approved').map((a) => {
+      const base = rateOf[a.position] ?? def
+      const custom = over[a.id] != null
+      return { key: a.id, appId: a.id, a, name: a.full_name, position: a.position, group: group[a.position] || '', signed: !notSigned(a), amount: custom ? over[a.id] : base, custom, base, note: notSigned(a) ? 'Did not sign the registration form' : '', extra: notSigned(a) }
+    }).sort((x, y) => Number(x.extra) - Number(y.extra) || x.name.localeCompare(y.name))
+  }, [rates, apps, over, rateOf, def, group])
   const total = list.reduce((s, x) => s + x.amount, 0)
 
   async function saveDefault() {
     const v = Number(defDraft)
     if (!(v >= 0)) return setMsg('Enter a valid default amount.')
-    const { error } = await supabase.from('vc_pay_settings').upsert({ meet_id: meet.id, default_amount: v, currency: cur, updated_at: new Date().toISOString() })
+    const exists = (rates || []).some((x) => x.position === '*')
+    const { error } = exists
+      ? await supabase.from('vc_pay_rates').update({ amount: v, updated_at: new Date().toISOString() }).eq('meet_id', meet.id).eq('position', '*')
+      : await supabase.from('vc_pay_rates').insert({ meet_id: meet.id, position: '*', amount: v })
     if (error) return setMsg(error.message)
-    setSettings((s) => ({ ...s, default_amount: v })); setMsg(`Default amount set to ${fmt(v)} ${cur}.`)
+    setMsg(`Default amount set to ${fmt(v)} ${cur}.`); load()
   }
   async function setAmount(x, value) {
-    const amount = value === '' ? null : Number(value)
-    if (amount !== null && !(amount >= 0)) return
-    if (x.row) {
-      const { error } = await supabase.from('vc_staff_pay').update({ amount }).eq('id', x.row.id)
+    if (value === '') {
+      const { error } = await supabase.from('vc_staff_pay').delete().eq('application_id', x.appId)
       if (error) return setMsg(error.message)
     } else {
-      const { error } = await supabase.from('vc_staff_pay').insert({ meet_id: meet.id, application_id: x.appId, amount })
+      const amount = Number(value)
+      if (!(amount >= 0)) return
+      const { error } = await supabase.from('vc_staff_pay').upsert({ application_id: x.appId, amount, updated_at: new Date().toISOString() }, { onConflict: 'application_id' })
       if (error) return setMsg(error.message)
     }
     load()
   }
-  async function patchExtra(x, patch) {
-    const { error } = await supabase.from('vc_staff_pay').update(patch).eq('id', x.row.id)
-    if (error) return setMsg(error.message)
-    load()
+  async function patchApp(x, patch) {
+    data.setApps((xs) => xs.map((y) => (y.id === x.appId ? { ...y, ...patch } : y)))
+    const { error } = await supabase.from('vc_applications').update(patch).eq('id', x.appId)
+    if (error) { setMsg(error.message); data.reload() }
   }
   async function removeExtra(x) {
-    if (!window.confirm(`Remove ${x.name} from the payment list?`)) return
-    const { error } = await supabase.from('vc_staff_pay').delete().eq('id', x.row.id)
-    if (error) return setMsg(error.message)
+    if (!window.confirm(`Remove ${x.name} from the staff and payment list?`)) return
+    await supabase.from('vc_staff_pay').delete().eq('application_id', x.appId)
+    patchApp(x, { status: 'declined' })
     load()
   }
   async function addPerson(e) {
     e.preventDefault()
-    if (!add.full_name.trim()) return setMsg('Enter a name.')
-    const { error } = await supabase.from('vc_staff_pay').insert({
-      meet_id: meet.id, full_name: add.full_name.trim(), position: add.position.trim() || null,
-      amount: add.amount === '' ? null : Number(add.amount), signed: add.signed,
-      note: add.signed ? null : 'Did not sign the registration form'
-    })
-    if (error) return setMsg(error.message)
-    setAdd({ full_name: '', position: '', amount: '', signed: false }); setMsg('Added.'); load()
+    const name = add.full_name.trim()
+    if (!name) return setMsg('Enter a name.')
+    if (!add.position.trim()) return setMsg('Enter a role, e.g. Announcer.')
+    const { data: row, error } = await supabase.from('vc_applications').insert({
+      meet_id: meet.id, full_name: name, position: add.position.trim(), qid: '', mobile: '', bank_name: '', consent: false,
+      status: 'approved', admin_note: NOT_SIGNED, added_by_organizer: true
+    }).select('id').single()
+    if (error) return setMsg(`Could not add: ${error.message}`)
+    if (add.amount !== '') await supabase.from('vc_staff_pay').upsert({ application_id: row.id, amount: Number(add.amount) }, { onConflict: 'application_id' })
+    setAdd({ full_name: '', position: '', amount: '' }); setMsg(`${name} added.`)
+    await data.reload(); load()
   }
 
   async function exportFile(kind) {
@@ -138,28 +151,26 @@ export default function Payroll({ data, onClose }) {
         <table style={{ minWidth: 820 }}>
           <thead><tr><th>#</th><th>Name</th><th>Position</th><th>Form</th><th style={{ width: 170 }}>Amount ({cur})</th><th style={{ textAlign: 'right' }}></th></tr></thead>
           <tbody>
-            {rows === null && <tr><td colSpan={6} className="empty">Loading…</td></tr>}
+            {rates === null && <tr><td colSpan={6} className="empty">Loading…</td></tr>}
             {list.map((x, i) => (
               <tr key={x.key}>
                 <td className="muted">{i + 1}</td>
                 <td style={{ fontWeight: 700 }}>
-                  {x.extra ? <input className="input" style={{ minHeight: 34 }} defaultValue={x.name} onBlur={(e) => e.target.value.trim() && e.target.value.trim() !== x.name && patchExtra(x, { full_name: e.target.value.trim() })} /> : x.name}
+                  {x.extra ? <input className="input" style={{ minHeight: 34 }} defaultValue={x.name} onBlur={(e) => e.target.value.trim() && e.target.value.trim() !== x.name && patchApp(x, { full_name: e.target.value.trim() })} /> : x.name}
                 </td>
                 <td className="small">
-                  {x.extra ? <input className="input" style={{ minHeight: 34 }} defaultValue={x.position || ''} onBlur={(e) => e.target.value.trim() !== (x.position || '') && patchExtra(x, { position: e.target.value.trim() || null })} /> : <>{x.position}{x.group && x.group !== x.position ? <span className="muted"> · {x.group}</span> : null}</>}
+                  {x.extra ? <input className="input" style={{ minHeight: 34 }} defaultValue={x.position || ''} onBlur={(e) => e.target.value.trim() && e.target.value.trim() !== (x.position || '') && patchApp(x, { position: e.target.value.trim() })} /> : <>{x.position}{x.group && x.group !== x.position ? <span className="muted"> · {x.group}</span> : null}</>}
                 </td>
                 <td>
-                  {x.extra
-                    ? <button className={`chip ${x.signed ? 'ok' : 'warn'}`} style={{ border: 0, cursor: 'pointer' }} onClick={() => patchExtra(x, { signed: !x.signed, note: x.signed ? 'Did not sign the registration form' : null })}>{x.signed ? 'Signed' : 'Not signed'}</button>
-                    : <span className="chip ok">Signed</span>}
+                  <span className={`chip ${x.signed ? 'ok' : 'warn'}`}>{x.signed ? 'Signed' : 'Not signed'}</span>
                 </td>
                 <td>
                   <input key={`${x.key}-${x.amount}-${x.custom}`} className="input num" inputMode="decimal" style={{ width: 120, minHeight: 34, fontWeight: x.custom ? 800 : 500 }}
-                    defaultValue={x.custom ? x.amount : ''} placeholder={`${fmt(def)} (default)`}
+                    defaultValue={x.custom ? x.amount : ''} placeholder={`${fmt(x.base)} (default)`}
                     onBlur={(e) => { const v = e.target.value.replace(/[^\d.]/g, ''); if (v !== (x.custom ? String(x.amount) : '')) setAmount(x, v) }} />
                 </td>
                 <td style={{ textAlign: 'right' }}>
-                  {x.custom && !x.extra && <button className="link-btn" onClick={() => setAmount(x, '')}>Use default</button>}
+                  {x.custom && <button className="link-btn" onClick={() => setAmount(x, '')}>Use default</button>}
                   {x.extra && <button className="btn sm danger" onClick={() => removeExtra(x)}>Remove</button>}
                 </td>
               </tr>
@@ -174,7 +185,6 @@ export default function Payroll({ data, onClose }) {
         <input className="input" style={{ flex: '1 1 180px', width: 'auto', minHeight: 38 }} placeholder="Name" value={add.full_name} onChange={(e) => setAdd({ ...add, full_name: e.target.value })} />
         <input className="input" style={{ flex: '1 1 150px', width: 'auto', minHeight: 38 }} placeholder="Role, e.g. Announcer" value={add.position} onChange={(e) => setAdd({ ...add, position: e.target.value })} />
         <input className="input num" style={{ width: 130, minHeight: 38 }} inputMode="decimal" placeholder={`Amount (${cur})`} value={add.amount} onChange={(e) => setAdd({ ...add, amount: e.target.value.replace(/[^\d.]/g, '') })} />
-        <label className="small" style={{ display: 'flex', gap: 6, alignItems: 'center' }}><input type="checkbox" checked={add.signed} onChange={(e) => setAdd({ ...add, signed: e.target.checked })} /> Signed</label>
         <button className="btn sm primary">Add</button>
       </form>
       <div className="small muted">Leave an amount empty to use the default. Changes save when you leave the box.</div>
